@@ -2,6 +2,19 @@
 
 Release notes of the `CommerceAgents` module. `README.md` describes how the module works; this file records what changed and when.
 
+## 0.5.1 — the configuration page says what each assistant is missing
+
+### Changed
+
+- The "Active / Inactive" table of the configuration page is a checklist: for each of the three assistants, what it does, "Ready" or the first thing that stops it in plain words (AI turned off for the shop, assistant switched off, no connection, no model for its range, connection that failed its last test, no monthly budget for the one that talks to visitors) and a **Fix** button. A line at the top says how many assistants cannot work yet.
+- The **Fix** button opens the "Getting started" page of the AI settings on the line of the assistant when the back-office theme has it; with an older theme it opens the connections, ranges or usage page that holds the missing setting.
+- The two generic alerts "The shopping assistant is inactive: it needs a connection, a model... and a monthly budget" and "The merchant assistant is inactive..." are replaced by one alert that counts the assistants that cannot work yet and leads to the checklist.
+
+### Added
+
+- `Service/AiReadiness`, `Service/AiSetupLinks`: read-only service that gives the first blocking reason of an assistant, in the order of the setup page of the AI settings, and the link to fix it. Template variable `readiness` of the configuration page; `usages` and `alerts` are unchanged (alerts may carry optional `params` and `href` keys).
+- Translations of the checklist in English, French, Spanish and Italian.
+
 ## 0.5.0 — built on the AI layer of Thelia
 
 ### Changed

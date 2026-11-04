@@ -35,7 +35,7 @@ php Thelia cache:clear
 
 Activation creates the module's tables (see **Database** below). Upgrades run the SQL files in `Config/update/`.
 
-Then set up an AI connection in the AI settings of Thelia (key, model for the "fast" and "standard" ranges) and give the shopping assistant a monthly budget: a public usage without a budget stays inactive. The front widget and both assistants stay silent until their usage is active; **Modules › CommerceAgents › Configure** shows which ones are.
+Then set up an AI connection in the AI settings of Thelia (key, model for the "fast" and "standard" ranges) and give the shopping assistant a monthly budget: a public usage without a budget stays inactive. The front widget and both assistants stay silent until they can work; **Modules › CommerceAgents › Configure** lists each one with what it still needs (see [Setting up the AI](#setting-up-the-ai)).
 
 > **⚠️ `module:refresh` is not just an install step: run it on every release too.** `php Thelia module:refresh` is what makes Thelia re-read `Config/module.xml` and update the `module.version` row in the database. A deploy that updates the module's code **without** also running `module:refresh` leaves the back office reporting the *old* version indefinitely, and the files of `Config/update/` are not applied. Treat it as a mandatory step of **every** deploy that updates this module's code:
 >
@@ -116,7 +116,7 @@ Before going live, check that `APP_SECRET` is a random value (for example the ou
 
 ## Configuration
 
-The AI connection, the models and the budgets live in the AI settings of Thelia. The module configuration page (`/admin/module/configure?module_code=CommerceAgents`) shows whether each of the three usages is active, a banner when settings of the former AI layer are still to be moved (see [Upgrading](#upgrading-to-050)), and a **General settings** panel (gear icon) with two tabs:
+The AI connection, the models and the budgets live in the AI settings of Thelia. The module configuration page (`/admin/module/configure?module_code=CommerceAgents`) shows a checklist of the three assistants (see [Setting up the AI](#setting-up-the-ai)), a banner when settings of the former AI layer are still to be moved (see [Upgrading](#upgrading-to-050)), and a **General settings** panel (gear icon) with two tabs:
 
 | Tab | Settings |
 |---|---|
@@ -124,6 +124,21 @@ The AI connection, the models and the budgets live in the AI settings of Thelia.
 | Channels | Settings of each channel connector (mail, Mattermost, Slack), shared by every agent that uses it |
 
 Settings are stored as module config values (`CommerceAgents::getConfigValue()`); channel secrets never reach the browser after being saved.
+
+## Setting up the AI
+
+The module has no AI key of its own: it uses the AI settings of Thelia (**Configuration › Artificial intelligence**). An assistant works when all of this is true, and the configuration page of the module shows the first thing that is missing for each of the three assistants, with a **Fix** button that leads to the right place:
+
+| What the page says | What it means | Where to fix it |
+|---|---|---|
+| AI is turned off for the whole shop | The master switch of the AI settings is off | Getting started, or the connections tab |
+| This assistant has been switched off | The merchant turned this assistant off in its own settings | Settings of the assistant (Usages tab) |
+| No connection to an AI service is set up yet | No active connection (Mistral, Anthropic, OpenAI...) holds a key | Getting started, or the connections tab |
+| No model is chosen yet for the "…" range | No model is assigned to the range of the assistant: "fast and economical" for the shopping assistant, "standard" for the merchant assistant and the scheduled agents | Getting started, or the ranges tab |
+| The connection to the AI service failed its last test | The connection that serves the assistant was tested and refused (wrong or expired key, no credit) | Getting started, or the connections tab, then test it again |
+| No monthly budget is set | Only the shopping assistant, which talks to visitors: it stays off until it has a budget above zero | Getting started, or the settings of the assistant (field "Monthly budget") |
+
+A connection that was never tested is not reported as failed. The checklist only reads the AI settings; it never changes them. The **Fix** button opens the "Getting started" page of the AI settings on the line of the assistant when the installed back-office theme has that page, and the tab that holds the missing setting otherwise.
 
 ## Upgrading to 0.5.0
 
