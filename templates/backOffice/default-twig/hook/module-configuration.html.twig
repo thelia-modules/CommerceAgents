@@ -25,14 +25,16 @@
     {# ---------------------------------------------------------------- AI: the connection and the budgets are the core's #}
     <div class="card shadow-sm ca-hero mx-auto mb-3" data-testid="ca-hero">
         <div class="card-body p-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-                <div>
+            <div class="row g-2 align-items-start mb-3">
+                <div class="col-12 col-lg">
                     <h2 class="h5 mb-1">{{ 'Your AI assistants'|trans({}, 'commerceagents') }}</h2>
                     <div class="text-muted small">{{ 'To work, an assistant needs a connection to an AI service (with its key), a model chosen for its range and, for the one that talks to your visitors, a monthly budget. All of this is set in the AI settings of Thelia (Configuration, AI).'|trans({}, 'commerceagents') }}</div>
                 </div>
-                <button type="button" class="btn btn-outline-secondary" id="ca-gear-btn" aria-expanded="false" aria-controls="ca-settings-panel" data-testid="ca-gear-btn">
-                    <i class="bi bi-gear me-1" aria-hidden="true"></i>{{ 'General settings'|trans({}, 'commerceagents') }}
-                </button>
+                <div class="col-12 col-lg-auto">
+                    <button type="button" class="btn btn-outline-secondary" id="ca-gear-btn" aria-expanded="false" aria-controls="ca-settings-panel" data-testid="ca-gear-btn">
+                        <i class="bi bi-gear me-1" aria-hidden="true"></i>{{ 'General settings'|trans({}, 'commerceagents') }}
+                    </button>
+                </div>
             </div>
             <div id="ca-readiness" data-testid="ca-readiness">
                 <p class="small mb-3 {{ readiness.blocked > 0 ? 'text-warning-emphasis fw-semibold' : 'text-success' }}" data-testid="ca-readiness-summary" data-blocked="{{ readiness.blocked }}">
