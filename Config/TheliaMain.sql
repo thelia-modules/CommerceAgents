@@ -347,5 +347,22 @@ CREATE TABLE `agent_outbound_message`
         ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- ---------------------------------------------------------------------
+-- agent_notification_ack
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `agent_notification_ack`;
+
+CREATE TABLE `agent_notification_ack`
+(
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `admin_id` INTEGER NOT NULL,
+    `source_type` VARCHAR(20) NOT NULL,
+    `source_id` INTEGER NOT NULL,
+    `acked_at` TIMESTAMP NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE INDEX `uq_agent_notification_ack_admin_source` (`admin_id`, `source_type`, `source_id`)
+) ENGINE=InnoDB;
+
 # This restores the fkey checks, after having unset them earlier
 SET FOREIGN_KEY_CHECKS = 1;
