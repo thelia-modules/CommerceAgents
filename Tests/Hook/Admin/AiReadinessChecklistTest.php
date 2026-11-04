@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CommerceAgents\Tests\Hook\Admin;
 
 use CommerceAgents\Agent\AgentRuntime;
+use CommerceAgents\CommerceAgents;
 use CommerceAgents\Service\AiReadiness;
 use CommerceAgents\Service\AiReadinessReason;
 use CommerceAgents\Service\AiSetupLinks;
@@ -90,7 +91,35 @@ final class AiReadinessChecklistTest extends WebIntegrationTestCase
 
         self::assertSame('switched_off', $this->stateOf($page, self::MERCHANT), 'before the missing connection');
         self::assertSame('no_connection', $this->stateOf($page, self::RUN));
-        self::assertStringContainsString('This assistant has been switched off.', $this->statusOf($page, self::MERCHANT));
+        self::assertStringContainsString('You switched this assistant off.', $this->statusOf($page, self::MERCHANT));
+        self::assertSame('2 assistants out of 3 cannot work yet.', $this->summaryOf($page), 'the assistant switched off is not counted');
+        self::assertCount(1, $page->filter('[data-testid="ca-usage-fix-'.self::MERCHANT.'"]'), 'it keeps its link');
+    }
+
+    public function testAnAssistantSwitchedOffIsListedButNotCountedAndNeedsNoSummary(): void
+    {
+        $this->serveEveryRange();
+        $this->setting(self::SHOPPING, budget: '5.000000');
+        $this->setting(self::MERCHANT, enabled: false);
+
+        $page = $this->openThePage();
+
+        self::assertSame('switched_off', $this->stateOf($page, self::MERCHANT));
+        self::assertSame('ready', $this->stateOf($page, self::SHOPPING));
+        self::assertCount(0, $page->filter('[data-testid="ca-readiness-summary"]'), 'ready or off on purpose: nothing to warn about');
+        self::assertStringNotContainsString('cannot work yet', (string) $page->filter('[data-testid="ca-readiness"]')->text());
+        self::assertStringNotContainsString('All 3 assistants are ready.', (string) $page->filter('[data-testid="ca-readiness"]')->text(), 'one is off: not "all ready"');
+        self::assertCount(1, $page->filter('[data-testid="ca-usage-fix-'.self::MERCHANT.'"]'));
+    }
+
+    public function testAnAssistantSwitchedOffDoesNotHideAnotherThatIsBlocked(): void
+    {
+        $this->serveEveryRange();
+        $this->setting(self::MERCHANT, enabled: false);
+
+        $page = $this->openThePage();
+
+        self::assertSame('One assistant out of 3 cannot work yet.', $this->summaryOf($page), 'the shopping assistant misses its budget');
     }
 
     public function testAConnectionWithoutModelNamesTheRangeInPlainWords(): void
@@ -185,17 +214,25 @@ final class AiReadinessChecklistTest extends WebIntegrationTestCase
         self::assertSame('Régler', trim($page->filter('[data-testid="ca-usage-fix-'.self::SHOPPING.'"]')->text()));
     }
 
-    public function testTheGenericInactiveAlertsGiveWayToOneAlertThatLeadsToTheChecklist(): void
+    public function testTheMissingPrerequisitesAreSaidOnceInTheCardAndNotInAnAlert(): void
     {
         $page = $this->openThePage();
 
-        $alerts = $page->filter('[data-testid="ca-alerts"]')->text();
-        self::assertStringNotContainsString('is inactive: it needs a connection', $alerts);
-        $link = $page->filter('[data-testid="ca-alerts"] a[href="#ca-readiness"]');
-        self::assertCount(1, $link);
-        self::assertStringContainsString('3 assistants out of 3 cannot work yet.', $link->text());
-        self::assertCount(1, $page->filter('#ca-readiness'));
-        self::assertNull($link->attr('data-open-settings'), 'it does not open the settings panel');
+        self::assertSame(1, substr_count((string) $this->client->getResponse()->getContent(), 'cannot work yet'), 'one occurrence on the whole page');
+        self::assertCount(1, $page->filter('[data-testid="ca-readiness-summary"]'));
+        self::assertCount(0, $page->filter('[data-testid="ca-alerts"] a[href="#ca-readiness"]'));
+        self::assertStringNotContainsString('is inactive: it needs a connection', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testTheOtherAlertsStayOnThePage(): void
+    {
+        CommerceAgents::setConfigValue('enable_front_chat', '0');
+
+        $page = $this->openThePage();
+
+        self::assertCount(1, $page->filter('[data-testid="ca-alerts"]'));
+        self::assertStringContainsString('The front shopping assistant is disabled.', $page->filter('[data-testid="ca-alerts"]')->text());
+        self::assertSame(1, substr_count((string) $this->client->getResponse()->getContent(), 'cannot work yet'));
     }
 
     public function testEveryBlockedAssistantHasAFixButtonOnTheSetupPageWhenTheThemeHasIt(): void
