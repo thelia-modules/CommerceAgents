@@ -99,6 +99,9 @@ final class AiSetupLinksTest extends TestCase
                 return $this->context;
             }
 
+            /**
+             * @param array<string, mixed> $parameters
+             */
             public function generate(string $name, array $parameters = [], int $referenceType = self::ABSOLUTE_PATH): string
             {
                 if (!\in_array($name, $this->routes, true)) {
