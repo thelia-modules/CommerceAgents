@@ -138,7 +138,7 @@ The module has no AI key of its own: it uses the AI settings of Thelia (**Config
 | The connection to the AI service failed its last test | The connection that serves the assistant was tested and refused (wrong or expired key, no credit) | Getting started, or the connections tab, then test it again |
 | No monthly budget is set | Only the shopping assistant, which talks to visitors: it stays off until it has a budget above zero | Getting started, or the settings of the assistant (field "Monthly budget") |
 
-A connection that was never tested is not reported as failed. The checklist only reads the AI settings; it never changes them. The **Fix** button opens the "Getting started" page of the AI settings on the line of the assistant when the installed back-office theme has that page, and the tab that holds the missing setting otherwise.
+An assistant you switched off yourself stays in the list with its **Fix** button but is not counted among the ones that cannot work yet. A connection that was never tested is not reported as failed. The checklist only reads the AI settings; it never changes them. The **Fix** button opens the "Getting started" page of the AI settings on the line of the assistant when the installed back-office theme has that page, and the tab that holds the missing setting otherwise.
 
 ## Upgrading to 0.5.0
 

@@ -6,13 +6,17 @@ Release notes of the `CommerceAgents` module. `README.md` describes how the modu
 
 ### Changed
 
-- The "Active / Inactive" table of the configuration page is a checklist: for each of the three assistants, what it does, "Ready" or the first thing that stops it in plain words (AI turned off for the shop, assistant switched off, no connection, no model for its range, connection that failed its last test, no monthly budget for the one that talks to visitors) and a **Fix** button. A line at the top says how many assistants cannot work yet.
+- The "Active / Inactive" table of the configuration page is a checklist: for each of the three assistants, what it does, "Ready" or the first thing that stops it in plain words (AI turned off for the shop, assistant switched off, no connection, no model for its range, connection that failed its last test, no monthly budget for the one that talks to visitors) and a **Fix** button. A line at the top of the card says how many assistants cannot work yet; an assistant the merchant switched off is listed ("You switched this assistant off.") but not counted.
 - The **Fix** button opens the "Getting started" page of the AI settings on the line of the assistant when the back-office theme has it; with an older theme it opens the connections, ranges or usage page that holds the missing setting.
-- The two generic alerts "The shopping assistant is inactive: it needs a connection, a model... and a monthly budget" and "The merchant assistant is inactive..." are replaced by one alert that counts the assistants that cannot work yet and leads to the checklist.
+- The two generic alerts "The shopping assistant is inactive: it needs a connection, a model... and a monthly budget" and "The merchant assistant is inactive..." are gone: the card says it once, assistant by assistant. The other alerts (settings of the former AI layer to migrate, front chat disabled) stay.
+
+### Fixed
+
+- A fresh install creates the table `agent_notification_ack`: it was only in the update script `0.4.5.sql`, so on a new shop the notification center of the back office answered 500. `Config/TheliaMain.sql` now creates every table of `schema.xml` (a test checks it).
 
 ### Added
 
-- `Service/AiReadiness`, `Service/AiSetupLinks`: read-only service that gives the first blocking reason of an assistant, in the order of the setup page of the AI settings, and the link to fix it. Template variable `readiness` of the configuration page; `usages` and `alerts` are unchanged (alerts may carry optional `params` and `href` keys).
+- `Service/AiReadiness`, `Service/AiSetupLinks`: read-only service that gives the first blocking reason of an assistant, in the order of the setup page of the AI settings, and the link to fix it. Template variable `readiness` of the configuration page; `usages` and `alerts` are unchanged.
 - Translations of the checklist in English, French, Spanish and Italian.
 
 ## 0.5.0 — built on the AI layer of Thelia
