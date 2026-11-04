@@ -8,6 +8,7 @@ use CommerceAgents\Agent\AgentRuntime;
 use CommerceAgents\Channel\ChannelConnectorRegistry;
 use CommerceAgents\Service\AgentConfigService;
 use CommerceAgents\Service\AiReadiness;
+use CommerceAgents\Service\AiReadinessReason;
 use CommerceAgents\Service\AiSetupLinks;
 use CommerceAgents\Service\AiUsageReadiness;
 use CommerceAgents\Service\Channel\ChannelConnectorConfigService;
@@ -247,7 +248,7 @@ class AdminHookManager extends BaseHook
         $event->add($this->twig->render('@CommerceAgentsModule/backOffice/default-twig/hook/module-configuration.html.twig', [
             'usages' => $usages,
             'readiness' => $readiness,
-            'alerts' => $this->buildAlerts($readiness),
+            'alerts' => $this->buildAlerts(),
             'assistantName' => $this->configService->getAssistantName(),
             'enableFrontChat' => $this->configService->isFrontChatEnabled(),
             'enableCart' => $this->configService->isCartEnabled(),
@@ -311,39 +312,41 @@ class AdminHookManager extends BaseHook
 
     /**
      * The checklist of the configuration page: for each assistant what it does, whether it can work and, when it
-     * cannot, the first thing that stops it with the link that leads to where the merchant fixes it.
+     * cannot, the first thing that stops it with the link that leads to where the merchant fixes it. `blocked` counts
+     * the assistants that cannot work yet; one the merchant switched off is listed but counted apart (`switched_off`).
      *
-     * @return array{total: int, blocked: int, items: list<array{code: string, label: string, description: string, ready: bool, reason: string|null, message: string|null, range: string|null, url: string|null}>}
+     * @return array{total: int, blocked: int, switched_off: int, items: list<array{code: string, label: string, description: string, ready: bool, reason: string|null, message: string|null, range: string|null, url: string|null}>}
      */
     private function buildReadiness(): array
     {
+        $readiness = $this->aiReadiness->forUsages(array_keys(self::USAGE_LABELS));
+
         $items = array_map(
-            fn (AiUsageReadiness $readiness): array => [
-                'code' => $readiness->usageId,
-                'label' => self::USAGE_LABELS[$readiness->usageId],
-                'description' => self::USAGE_DESCRIPTIONS[$readiness->usageId],
-                'ready' => $readiness->isReady(),
-                'reason' => $readiness->reason?->value,
-                'message' => $readiness->reason?->message(),
-                'range' => $readiness->rangeLabel(),
-                'url' => null === $readiness->reason ? null : $this->aiSetupLinks->forReason($readiness->reason, $readiness->usageId),
+            fn (AiUsageReadiness $usage): array => [
+                'code' => $usage->usageId,
+                'label' => self::USAGE_LABELS[$usage->usageId],
+                'description' => self::USAGE_DESCRIPTIONS[$usage->usageId],
+                'ready' => $usage->isReady(),
+                'reason' => $usage->reason?->value,
+                'message' => $usage->reason?->message(),
+                'range' => $usage->rangeLabel(),
+                'url' => null === $usage->reason ? null : $this->aiSetupLinks->forReason($usage->reason, $usage->usageId),
             ],
-            $this->aiReadiness->forUsages(array_keys(self::USAGE_LABELS)),
+            $readiness,
         );
 
         return [
             'total' => \count($items),
-            'blocked' => \count(array_filter($items, static fn (array $item): bool => !$item['ready'])),
+            'blocked' => \count(array_filter($readiness, static fn (AiUsageReadiness $usage): bool => $usage->reason?->isBlocking() ?? false)),
+            'switched_off' => \count(array_filter($readiness, static fn (AiUsageReadiness $usage): bool => AiReadinessReason::SwitchedOff === $usage->reason)),
             'items' => $items,
         ];
     }
 
     /**
-     * @param array{total: int, blocked: int, items: list<array<string, mixed>>} $readiness
-     *
-     * @return list<array{level: string, icon: string, message: string, tab: string, command?: string, params?: array<string, int>, href?: string}>
+     * @return list<array{level: string, icon: string, message: string, tab: string, command?: string}>
      */
-    private function buildAlerts(array $readiness): array
+    private function buildAlerts(): array
     {
         $alerts = [];
 
@@ -354,16 +357,6 @@ class AdminHookManager extends BaseHook
                 'message' => 'Settings of the former AI layer (keys, budgets) have not been moved to the AI settings of Thelia yet. Run:',
                 'tab' => 'assistants',
                 'command' => self::MIGRATION_COMMAND,
-            ];
-        }
-        if ($readiness['blocked'] > 0) {
-            $alerts[] = [
-                'level' => 'warning',
-                'icon' => 'bi-key',
-                'message' => 1 === $readiness['blocked'] ? 'One assistant out of %total% cannot work yet.' : '%count% assistants out of %total% cannot work yet.',
-                'params' => ['%count%' => $readiness['blocked'], '%total%' => $readiness['total']],
-                'tab' => 'assistants',
-                'href' => '#ca-readiness',
             ];
         }
         if (!$this->configService->isFrontChatEnabled()) {

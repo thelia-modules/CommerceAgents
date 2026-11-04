@@ -449,7 +449,7 @@ return [
     'One assistant out of %total% cannot work yet.' => 'One assistant out of %total% cannot work yet.',
     '%count% assistants out of %total% cannot work yet.' => '%count% assistants out of %total% cannot work yet.',
     'AI is turned off for the whole shop.' => 'AI is turned off for the whole shop.',
-    'This assistant has been switched off.' => 'This assistant has been switched off.',
+    'You switched this assistant off.' => 'You switched this assistant off.',
     'No connection to an AI service is set up yet.' => 'No connection to an AI service is set up yet.',
     'No model is chosen yet for the "%range%" range.' => 'No model is chosen yet for the "%range%" range.',
     'The connection to the AI service failed its last test.' => 'The connection to the AI service failed its last test.',

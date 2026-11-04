@@ -6,10 +6,9 @@
         <div class="row g-2 mb-3" data-testid="ca-alerts">
             {% for alert in alerts %}
                 <div class="col-md-6">
-                    {# An alert with an href leads to a block of the page; the others open the settings panel on their tab. #}
-                    <a href="{{ alert.href is defined ? alert.href : '#' ~ alert.tab }}"{% if alert.href is not defined %} data-open-settings="{{ alert.tab }}"{% endif %} class="alert alert-{{ alert.level }} d-flex align-items-center gap-2 mb-0 text-decoration-none">
+                    <a href="#{{ alert.tab }}" data-open-settings="{{ alert.tab }}" class="alert alert-{{ alert.level }} d-flex align-items-center gap-2 mb-0 text-decoration-none">
                         <i class="bi {{ alert.icon }}" aria-hidden="true"></i>
-                        <span>{{ alert.message|trans(alert.params is defined ? alert.params : {}, 'commerceagents') }}{% if alert.command is defined %} <code>{{ alert.command }}</code>{% endif %}</span>
+                        <span>{{ alert.message|trans({}, 'commerceagents') }}{% if alert.command is defined %} <code>{{ alert.command }}</code>{% endif %}</span>
                     </a>
                 </div>
             {% endfor %}
@@ -37,15 +36,21 @@
                 </div>
             </div>
             <div id="ca-readiness" data-testid="ca-readiness">
-                <p class="small mb-3 {{ readiness.blocked > 0 ? 'text-warning-emphasis fw-semibold' : 'text-success' }}" data-testid="ca-readiness-summary" data-blocked="{{ readiness.blocked }}">
-                    {% if readiness.blocked == 0 %}
+                {# The summary says what cannot work yet; an assistant the merchant switched off is not part of it. #}
+                {% if readiness.blocked > 0 %}
+                    <p class="small mb-3 text-warning-emphasis fw-semibold" data-testid="ca-readiness-summary" data-blocked="{{ readiness.blocked }}">
+                        <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+                        {% if readiness.blocked == 1 %}
+                            {{ 'One assistant out of %total% cannot work yet.'|trans({'%total%': readiness.total}, 'commerceagents') }}
+                        {% else %}
+                            {{ '%count% assistants out of %total% cannot work yet.'|trans({'%count%': readiness.blocked, '%total%': readiness.total}, 'commerceagents') }}
+                        {% endif %}
+                    </p>
+                {% elseif readiness.switched_off == 0 %}
+                    <p class="small mb-3 text-success" data-testid="ca-readiness-summary" data-blocked="0">
                         <i class="bi bi-check-circle me-1" aria-hidden="true"></i>{{ 'All %total% assistants are ready.'|trans({'%total%': readiness.total}, 'commerceagents') }}
-                    {% elseif readiness.blocked == 1 %}
-                        <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ 'One assistant out of %total% cannot work yet.'|trans({'%total%': readiness.total}, 'commerceagents') }}
-                    {% else %}
-                        <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ '%count% assistants out of %total% cannot work yet.'|trans({'%count%': readiness.blocked, '%total%': readiness.total}, 'commerceagents') }}
-                    {% endif %}
-                </p>
+                    </p>
+                {% endif %}
                 <ul class="list-group list-group-flush" data-testid="ca-usages">
                     {% for item in readiness.items %}
                         {% set assistantName = item.label|trans({}, 'commerceagents') %}
@@ -60,7 +65,11 @@
                                         <span class="badge text-bg-success"><i class="bi bi-check-lg me-1" aria-hidden="true"></i>{{ 'Ready'|trans({}, 'commerceagents') }}</span>
                                     {% else %}
                                         <span class="small">
-                                            <i class="bi bi-exclamation-triangle text-warning me-1" aria-hidden="true"></i>
+                                            {% if item.reason == 'switched_off' %}
+                                                <i class="bi bi-pause-circle text-secondary me-1" aria-hidden="true"></i>
+                                            {% else %}
+                                                <i class="bi bi-exclamation-triangle text-warning me-1" aria-hidden="true"></i>
+                                            {% endif %}
                                             {% if item.range %}
                                                 {% set rangeName = item.range|trans({}, 'commerceagents') %}
                                                 {{ item.message|trans({'%range%': rangeName}, 'commerceagents') }}

@@ -447,7 +447,7 @@ return [
     'One assistant out of %total% cannot work yet.' => '1 asistente de %total% todavía no puede funcionar.',
     '%count% assistants out of %total% cannot work yet.' => '%count% asistentes de %total% todavía no pueden funcionar.',
     'AI is turned off for the whole shop.' => 'La IA está desactivada para toda la tienda.',
-    'This assistant has been switched off.' => 'Este asistente se ha desactivado.',
+    'You switched this assistant off.' => 'Ha desactivado este asistente.',
     'No connection to an AI service is set up yet.' => 'Todavía no hay ninguna conexión a un servicio de IA configurada.',
     'No model is chosen yet for the "%range%" range.' => 'Todavía no se ha elegido ningún modelo para la gama « %range% ».',
     'The connection to the AI service failed its last test.' => 'La conexión con el servicio de IA falló en su última prueba.',
