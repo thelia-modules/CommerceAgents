@@ -27,6 +27,7 @@ use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Routing\RouterInterface;
 use Thelia\Condition\ConditionCollection;
 use Thelia\Condition\ConditionFactory;
@@ -107,6 +108,11 @@ final class DemoSeedCommand extends Command
         ['code' => 'PALIER90', 'percentage' => 15, 'threshold' => 90.0, 'titleFr' => 'Palier fidélité : -15% dès 90€', 'titleEn' => 'Loyalty tier: -15% from €90'],
     ];
 
+    private const PRODUCTION_REFUSAL = 'Refused in the prod environment: this command writes demo data into the database of the shop, '
+        .'namely product reviews, stock, promotional prices and a sale on one product, orders and carts, coupons '
+        .'(the conditions of '.self::WELCOME_COUPON_CODE.' are replaced), agents and their proposals, and a newsletter subscription '
+        .'for the customer of a late order. None of it is real. Run it again with --force to write it anyway.';
+
     public function __construct(
         private readonly ModuleAvailabilityInterface $moduleAvailability,
         private readonly AgentDefinitionManager $agentManager,
@@ -116,6 +122,8 @@ final class DemoSeedCommand extends Command
         private readonly RouterInterface $router,
         private readonly ConditionFactory $conditionFactory,
         private readonly CouponFacadeInterface $couponFacade,
+        #[Autowire('%kernel.environment%')]
+        private readonly string $environment,
     ) {
         parent::__construct();
     }
@@ -123,10 +131,17 @@ final class DemoSeedCommand extends Command
     protected function configure(): void
     {
         $this->addOption('admin-login', null, InputOption::VALUE_REQUIRED, 'Login of the administrator credited as the author of the seeded proposals', 'admin');
+        $this->addOption('force', null, InputOption::VALUE_NONE, 'Write the demo data even in the prod environment');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if ('prod' === $this->environment && !$input->getOption('force')) {
+            $output->writeln('<error>'.self::PRODUCTION_REFUSAL.'</error>');
+
+            return Command::FAILURE;
+        }
+
         // CLI-only boot (like DemoImportCommand): Sale/RewritingUrlTrait
         // calls URL::getInstance() on save, which is only lazily initialized
         // by TheliaHttpKernel on a real HTTP request.
