@@ -12,7 +12,7 @@ Ce document a été écrit à l'origine pour la version 0.4 puis refait pour la 
 |---|---|---|
 | Critique | 0 | Aucun constat : ni exécution de code à distance, ni contournement d'authentification, ni fuite de masse. |
 | Haute | 6 | H6 corrigée et conservée ; H1 réglée par le cœur ; H3, H4 et H5 disparues avec le code retiré (H5 des webhooks : client du cœur) ; **H2 n'est plus déclarée corrigée** (décision assumée, voir le tableau). |
-| Moyenne | 6 | M3 et M4 corrigées et conservées ; M2, M5 et M6 couvertes par le cœur (M6 en partie) ; M1 reste une limite connue. |
+| Moyenne | 6 | M3 et M4 corrigées et conservées ; M2, M5 et M6 couvertes par le cœur (M6 en partie) ; M1 reste une limite connue en Thelia 3.3.0. |
 | Basse | 6 | B1 et B4 corrigées ; B2, B3 et B5 disparues avec le code retiré ; B6 documentée. |
 | Info | 8 | Revérifiées sur le code de la 0.5.0. |
 
@@ -33,7 +33,7 @@ Ce document a été écrit à l'origine pour la version 0.4 puis refait pour la 
 
 | Constat | Sévérité | Statut final | Preuve ou renvoi |
 |---|---|---|---|
-| M1 : limite par IP absente | Moyenne | **Limite connue.** Le cœur limite par acteur ; l'acteur d'un visiteur est sa session, l'IP n'est utilisée que sans session. Un client qui abandonne son cookie à chaque requête obtient une nouvelle fenêtre. Prérequis d'exploitation : une limite par IP en amont sur `/agent/chat*`. | `README.md`, « Production deployment prerequisites », M1 |
+| M1 : limite par IP absente | Moyenne | **Réglée par le cœur à partir de Thelia 3.3.1**, qui compte un visiteur par session et par adresse IP. **Limite connue en 3.3.0** : l'acteur d'un visiteur est sa session, l'IP n'est utilisée que sans session, un client qui abandonne son cookie à chaque requête obtient une nouvelle fenêtre. Prérequis d'exploitation en 3.3.0 : une limite par IP en amont sur `/agent/chat*`. | `README.md`, « Production deployment prerequisites », M1 |
 | M2 : DNS rebinding sur les URL sortantes | Moyenne | Couverte : le cœur vérifie l'adresse à chaque connexion, pour les appels LLM et pour les webhooks. Le validateur maison du module est supprimé. | Voir H5 |
 | M3 : pas de contrôle CSRF sur les routes JSON du front | Moyenne | Corrigée et conservée. Les 5 routes exigent l'en-tête `X-Requested-With: XMLHttpRequest` (la cinquième, `subscribe-newsletter`, a été ajoutée après le premier audit). | `Controller/Front/ChatController.php` (`assertRequestedWithHeader`, 5 appels) ; `Tests/Controller/Front/ChatControllerCsrfTest.php` |
 | M4 : pas de jeton CSRF sur le chat marchand | Moyenne | Corrigée et conservée : jeton `X-CSRF-Token` obligatoire. | `Controller/Admin/MerchantChatController.php` ; `Tests/Controller/Admin/MerchantChatControllerTest.php` |
@@ -88,7 +88,7 @@ Mesurées sur le module seul, contre le cœur 3.3 (couche IA comprise).
 | Tests du module `Comment` absent | 12 sautés avec la raison « The Comment module is not installed. », 0 échec |
 | PHP-CS-Fixer (règles du dépôt Thelia, sans la règle d'en-tête de licence que le module n'a jamais portée) | 0 écart sur 370 fichiers |
 | PHPStan niveau 0 | 0 erreur |
-| PHPStan niveau 6 (`phpstan.neon.dist` du module, sans baseline ni `ignoreErrors`) | 0 erreur |
+| PHPStan niveau 6 (`phpstan.neon.dist` du module ; la baseline ne couvre que le module `Comment`, optionnel) | 0 erreur |
 
 ## Limites et prérequis d'exploitation
 

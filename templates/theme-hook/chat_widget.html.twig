@@ -291,7 +291,7 @@
                                         {# contextual quick replies, renewed on every assistant
                                            reply — only ever under the very last one, never a historical
                                            message. Real <a href> for navigation, <button> for a relance
-                                           message, so "open in a new tab" keeps working natively (§4). #}
+                                           message, so "open in a new tab" keeps working natively. #}
                                         <div class="caw-quickreplies"
                                              x-show="index === messages.length - 1 && (message.suggestions || []).length > 0"
                                              x-bind:class="message.suggestionsDefault ? 'caw-quickreplies--default' : ''"

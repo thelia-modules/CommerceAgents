@@ -39,8 +39,8 @@ class CommerceAgents extends BaseModule
         // leaves `module.version` at $newVersion even though the schema is only
         // partially migrated, and a later run believes there is nothing left to do.
         // Every Config/update/*.sql file is therefore written to be safely replayable
-        // (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS / a guarded ALTER for
-        // foreign keys, which have no IF NOT EXISTS form). Replaying all of them on
+        // (CREATE TABLE IF NOT EXISTS, and every ALTER run only when information_schema
+        // says the change is missing: MySQL has no ADD COLUMN IF NOT EXISTS). Replaying all of them on
         // every update() call -- instead of trusting $currentVersion to skip files --
         // makes this call self-healing: whatever the (possibly wrong) recorded version
         // says, the schema converges to what HEAD's update files describe.

@@ -8,16 +8,15 @@ namespace CommerceAgents\Agent\Proactive;
  * A proactive message ready to display in the front chat widget, produced by
  * a scenario resolver once real data confirms the signal deserves one.
  *
- * The coupon fields carry the "carte coupon" data contract from the
- * UX spec: $couponCode/$conditionLabel for the
+ * The coupon fields carry the "carte coupon" data contract:
+ * $couponCode/$conditionLabel for the
  * simple variant, $progressLabel/$progressPercent/$progressAria/$tiers for
  * the amount-tier variant (scenario 7). $couponCode is always a real,
  * already-matching Coupon code (never invented) — the tier data may
  * describe a threshold not yet reached, but every threshold and label still
  * comes from a real coupon row.
  *
- * The product fields carry the "carte produit" contract from the same spec
- * (component 2), used by the cross-sell promo (scenario 2) and low-stock
+ * The product fields carry the "carte produit" contract, used by the cross-sell promo (scenario 2) and low-stock
  * (scenario 5) resolvers. $productStockLabel is a ready-to-display string
  * ("Plus que 3 en stock") computed server-side from the real PSE quantity —
  * the widget only ever renders it, it never composes stock wording itself.

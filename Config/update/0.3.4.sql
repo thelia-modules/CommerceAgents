@@ -1,7 +1,14 @@
 SET FOREIGN_KEY_CHECKS = 0;
 
-ALTER TABLE `agent_definition`
-    ADD COLUMN IF NOT EXISTS `preset_code` VARCHAR(60) NULL AFTER `consecutive_failures`;
+-- MySQL has no `ADD COLUMN IF NOT EXISTS`: each change is run only when information_schema says it is missing.
+SET @commerceagents_ddl = IF(
+    NOT EXISTS (SELECT 1 FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'agent_definition' AND `COLUMN_NAME` = 'preset_code'),
+    'ALTER TABLE `agent_definition` ADD COLUMN `preset_code` VARCHAR(60) NULL AFTER `consecutive_failures`',
+    'DO 0'
+);
+PREPARE `commerceagents_ddl_statement` FROM @commerceagents_ddl;
+EXECUTE `commerceagents_ddl_statement`;
+DEALLOCATE PREPARE `commerceagents_ddl_statement`;
 
 CREATE TABLE IF NOT EXISTS `agent_memory`
 (

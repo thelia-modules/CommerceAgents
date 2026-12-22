@@ -16,13 +16,13 @@ use Thelia\Core\Translation\Translator;
 
 /**
  * scenarios 1 and 7: fired on a successful add_to_cart
- * (tool_result add_to_cart in the plan). Scenario 1 alone announces a coupon
+ * (tool_result add_to_cart). Scenario 1 alone announces a coupon
  * that already matches the cart; scenario 7 is an extension of the very
  * same signal (an extension of scenario 1) that additionally
  * points at the next amount tier not reached yet, when the BO has more than
  * one amount-threshold coupon configured. Both share ProactiveGuard's
  * per-scenario dedupe (keyed on the signal type), so this single resolver
- * covers both rows of the plan's scenario table.
+ * covers both scenarios.
  */
 final readonly class CartCouponScenarioResolver implements ProactiveScenarioResolverInterface
 {

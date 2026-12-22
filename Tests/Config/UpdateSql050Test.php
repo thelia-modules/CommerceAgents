@@ -6,8 +6,8 @@ namespace CommerceAgents\Tests\Config;
 
 use CommerceAgents\Agent\Tool\Capability;
 use CommerceAgents\Service\CapabilityCatalog;
+use CommerceAgents\Tests\Support\ScratchSchema;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Dotenv\Dotenv;
 
 /**
  * 0.5.0.sql drops what the LLM layer of the module stored. It is run here on
@@ -18,11 +18,11 @@ use Symfony\Component\Dotenv\Dotenv;
  */
 final class UpdateSql050Test extends TestCase
 {
+    use ScratchSchema;
+
     private const SCRATCH_PREFIX = 'zz050_';
 
     private const TABLES = ['agent_model', 'agent_message', 'agent_definition', 'agent_review_reply', 'agent_staged_change', 'agent_capability'];
-
-    private \PDO $connection;
 
     protected function setUp(): void
     {
@@ -49,8 +49,8 @@ final class UpdateSql050Test extends TestCase
         $connection->exec("INSERT INTO `zz050_agent_staged_change` (`id`, `status`) VALUES (1, 'pending'), (2, 'applied'), (3, 'rejected')");
         $connection->exec("INSERT INTO `zz050_agent_message` (`id`, `content`, `tokens_in`) VALUES (1, 'kept text', 10)");
 
-        $this->runUpdateFile();
-        $this->runUpdateFile();
+        $this->runUpdateFile('0.5.0');
+        $this->runUpdateFile('0.5.0');
 
         self::assertSame([], $this->tables(['zz050_agent_model']), 'agent_model is dropped');
         self::assertSame(['content', 'id'], $this->columns('zz050_agent_message'));
@@ -75,8 +75,8 @@ final class UpdateSql050Test extends TestCase
         $connection->exec('CREATE TABLE `zz050_agent_capability` (`id` INT PRIMARY KEY, `agent_definition_id` INT NOT NULL, `capability` VARCHAR(60) NOT NULL)');
         $connection->exec("INSERT INTO `zz050_agent_capability` (`id`, `agent_definition_id`, `capability`) VALUES (1, 1, 'marketing.write'), (2, 1, 'catalog.read'), (3, 2, 'marketing.write')");
 
-        $this->runUpdateFile();
-        $this->runUpdateFile();
+        $this->runUpdateFile('0.5.0');
+        $this->runUpdateFile('0.5.0');
 
         self::assertSame(
             ['catalog.read'],
@@ -104,34 +104,6 @@ final class UpdateSql050Test extends TestCase
         }
     }
 
-    private function runUpdateFile(): void
-    {
-        $sql = (string) file_get_contents(__DIR__.'/../../Config/update/0.5.0.sql');
-        $sql = (string) preg_replace('/--.*$/m', '', $sql);
-        foreach (self::TABLES as $table) {
-            $sql = str_replace('`'.$table.'`', '`'.self::SCRATCH_PREFIX.$table.'`', $sql);
-            // The column checks read information_schema by name.
-            $sql = str_replace("= '".$table."' AND `COLUMN_NAME`", "= '".self::SCRATCH_PREFIX.$table."' AND `COLUMN_NAME`", $sql);
-        }
-
-        $connection = $this->connection;
-        foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
-            $connection->exec($statement);
-        }
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function columns(string $table): array
-    {
-        $rows = $this->connection
-            ->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{$table}' ORDER BY COLUMN_NAME")
-            ->fetchAll(\PDO::FETCH_COLUMN);
-
-        return array_values($rows);
-    }
-
     /**
      * @param list<string> $names
      *
@@ -144,37 +116,5 @@ final class UpdateSql050Test extends TestCase
         return array_values($this->connection
             ->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ({$in})")
             ->fetchAll(\PDO::FETCH_COLUMN));
-    }
-
-    private function dropScratchTables(): void
-    {
-        foreach (self::TABLES as $table) {
-            $this->connection->exec('DROP TABLE IF EXISTS `'.self::SCRATCH_PREFIX.$table.'`');
-        }
-    }
-
-    private static function ownConnection(): \PDO
-    {
-        $file = \dirname(__DIR__, 5).'/.env.test';
-        if (!is_file($file)) {
-            self::markTestSkipped('No .env.test: the test database is unknown.');
-        }
-
-        $dotenv = new Dotenv();
-        $values = $dotenv->parse((string) file_get_contents($file));
-        // Read after .env.test, as Symfony does: the CI writes its database there.
-        if (is_file($file.'.local')) {
-            $values = [...$values, ...$dotenv->parse((string) file_get_contents($file.'.local'))];
-        }
-        $pick = static fn (string $name): string => (string) ($values[$name] ?? getenv($name));
-
-        $connection = new \PDO(
-            \sprintf('mysql:host=%s;port=%s;dbname=%s', $pick('DATABASE_HOST'), $pick('DATABASE_PORT'), $pick('DATABASE_NAME')),
-            $pick('DATABASE_USER'),
-            $pick('DATABASE_PASSWORD'),
-        );
-        $connection->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
-
-        return $connection;
     }
 }

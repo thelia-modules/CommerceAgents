@@ -7,6 +7,7 @@ namespace CommerceAgents\Service\Approval;
 use CommerceAgents\Model\AgentRunQuery;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Thelia\Domain\Ai\Tool\AiToolApprovalStatus;
+use Thelia\Domain\Ai\Tool\AiToolChannel;
 use Thelia\Model\AiToolApproval;
 use Thelia\Model\AiToolApprovalQuery;
 
@@ -22,9 +23,21 @@ final readonly class ToolApprovals
 
     public const RUN_CORRELATION_PREFIX = 'commerceagents.run.';
 
+    public const CONVERSATION_CORRELATION_PREFIX = 'commerceagents.conversation.';
+
     public static function runCorrelation(int $runId): string
     {
         return self::RUN_CORRELATION_PREFIX.$runId;
+    }
+
+    public static function conversationCorrelation(int $conversationId): string
+    {
+        return self::CONVERSATION_CORRELATION_PREFIX.$conversationId;
+    }
+
+    public static function isConversation(?string $correlationId): bool
+    {
+        return null !== $correlationId && str_starts_with($correlationId, self::CONVERSATION_CORRELATION_PREFIX);
     }
 
     public static function runIdOf(?string $correlationId): ?int
@@ -64,6 +77,27 @@ final readonly class ToolApprovals
     public function forRun(int $runId): array
     {
         return $this->entries($this->ofModule()->filterByCorrelationId(self::runCorrelation($runId))->orderById(Criteria::ASC)->find()->getData());
+    }
+
+    /**
+     * @param list<int> $runIds
+     *
+     * @return list<int> those of these runs that proposed something, whatever was decided since
+     */
+    public function runsWithProposal(array $runIds): array
+    {
+        if ([] === $runIds) {
+            return [];
+        }
+
+        $correlations = $this->ofModule()
+            ->filterByCorrelationId(array_map(self::runCorrelation(...), $runIds), Criteria::IN)
+            ->select('CorrelationId')
+            ->distinct()
+            ->find()
+            ->getData();
+
+        return array_values(array_filter(array_map(self::runIdOf(...), $correlations), static fn (?int $id): bool => null !== $id));
     }
 
     /**
@@ -197,6 +231,8 @@ final readonly class ToolApprovals
                 $row->getError(),
                 $runId,
                 null === $runId ? null : (isset($definitionByRun[$runId]) ? (int) $definitionByRun[$runId] : null),
+                AiToolChannel::tryFrom($row->getChannel()),
+                $row->getCorrelationId(),
             );
         }, $rows);
     }

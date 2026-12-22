@@ -7,6 +7,9 @@ namespace CommerceAgents\Tests\Tool\Approval;
 use CommerceAgents\Channel\ChannelConnectorRegistry;
 use CommerceAgents\Channel\ChannelException;
 use CommerceAgents\Service\Approval\ToolApprovals;
+use CommerceAgents\Service\Consent\UnsubscribeLink;
+use CommerceAgents\Service\Shopping\TheliaNewsletterGateway;
+use CommerceAgents\Tests\Support\NewsletterRows;
 use CommerceAgents\Tests\Support\RecordingChannelConnector;
 use CommerceAgents\Tests\Support\RecordingOutboundMessageLogger;
 use CommerceAgents\Tests\Support\ToolTestContext;
@@ -17,6 +20,7 @@ use Thelia\Domain\Ai\Tool\AiApprovedChange;
 use Thelia\Domain\Ai\Tool\AiToolCallStatus;
 use Thelia\Domain\Ai\Tool\Exception\AiStaleChangeException;
 use Thelia\Domain\Ai\Tool\Exception\AiToolFailedException;
+use Thelia\Model\ConfigQuery;
 use Thelia\Model\Customer;
 
 /**
@@ -31,14 +35,27 @@ final class CustomerEmailApprovalTest extends ApprovedToolTestCase
 
     private RecordingOutboundMessageLogger $trail;
 
+    private string $shopUrl;
+
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->shopUrl = (string) ConfigQuery::read('url_site', '');
+        ConfigQuery::write('url_site', 'https://shop.example.com');
         $factory = $this->createFixtureFactory();
         $this->customer = $factory->customer($factory->customerTitle(), ['email' => 'jean@example.com']);
+        // apply() on an approval id with no row holds the e-mail to the rule of a run.
+        NewsletterRows::subscribe('jean@example.com');
         $this->mail = new RecordingChannelConnector('mail');
         $this->trail = new RecordingOutboundMessageLogger();
+    }
+
+    protected function tearDown(): void
+    {
+        ConfigQuery::write('url_site', $this->shopUrl);
+
+        parent::tearDown();
     }
 
     private function tool(): SendCustomerEmailTool
@@ -47,6 +64,8 @@ final class CustomerEmailApprovalTest extends ApprovedToolTestCase
             $this->getService(CustomerAdminGatewayInterface::class),
             new ChannelConnectorRegistry([$this->mail]),
             $this->getService(ToolApprovals::class),
+            new TheliaNewsletterGateway(),
+            $this->getService(UnsubscribeLink::class),
             $this->trail,
         );
     }
@@ -127,7 +146,7 @@ final class CustomerEmailApprovalTest extends ApprovedToolTestCase
                 return ['customerId' => $customerId, 'reference' => 'REF', 'firstName' => 'A', 'lastName' => 'B', 'email' => null, 'createdAt' => null, 'defaultAddress' => null, 'adminUrl' => ''];
             }
         };
-        $tool = new SendCustomerEmailTool($gateway, new ChannelConnectorRegistry([$this->mail]), $this->getService(ToolApprovals::class), $this->trail);
+        $tool = new SendCustomerEmailTool($gateway, new ChannelConnectorRegistry([$this->mail]), $this->getService(ToolApprovals::class), new TheliaNewsletterGateway(), $this->getService(UnsubscribeLink::class), $this->trail);
 
         $this->expectException(AiToolFailedException::class);
         $this->expectExceptionMessage('has no e-mail address on file');

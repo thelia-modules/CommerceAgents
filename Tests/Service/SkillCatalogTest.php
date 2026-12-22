@@ -19,6 +19,7 @@ use CommerceAgents\Service\Run\AbandonedCartFinder;
 use CommerceAgents\Service\Run\AgentRunQueue;
 use CommerceAgents\Service\Run\LowStockFinder;
 use CommerceAgents\Service\ScopeCatalog;
+use CommerceAgents\Service\Shopping\TheliaNewsletterGateway;
 use CommerceAgents\Service\SkillCatalog;
 use CommerceAgents\Service\TriggerCatalog;
 use CommerceAgents\Tests\Support\ApprovalRows;
@@ -48,9 +49,10 @@ class SkillCatalogTest extends IntegrationTestCase
             new TriggerCatalog(new Translator(new RequestStack())),
             new AgentRunQueue(
                 new NullLogger(),
-                new AbandonedCartFinder(),
+                new AbandonedCartFinder(new TheliaNewsletterGateway()),
                 new LowStockFinder(),
                 new AssistantLocaleResolver(new FakeSiteDefaultLocaleProvider('en_US')),
+                new ToolApprovals(),
             ),
             new NullLogger(),
             new ActingAdminRecorder($this->getService(SecurityContext::class)),
@@ -103,7 +105,7 @@ class SkillCatalogTest extends IntegrationTestCase
 
     public function testActivateCreatesAgentDefinitionFromPresetAndIsIdempotent(): void
     {
-        $code = AgentPresets::STUCK_ORDERS_WATCH;
+        $code = AgentPresets::STOCK_WATCH_RESTOCK;
 
         $this->catalog->activate($code);
         $first = self::findRow($this->catalog->all(), $code);
@@ -162,7 +164,7 @@ class SkillCatalogTest extends IntegrationTestCase
 
     public function testAggregatesAreNullWithoutAnyStagedChangeHistory(): void
     {
-        $code = AgentPresets::PRODUCT_SHEET_AUDIT;
+        $code = AgentPresets::STOCK_WATCH_RESTOCK;
         $this->catalog->activate($code);
 
         $row = self::findRow($this->catalog->all(), $code);
@@ -221,21 +223,6 @@ class SkillCatalogTest extends IntegrationTestCase
         self::assertSame('tone', $gs['variantKind']);
         self::assertNull($gs['currentVariant']);
         self::assertTrue($gs['drift']);
-    }
-
-    /**
-     * A preset with no tone/detail variants (Stuck orders) never reports
-     * drift -- there is nothing to compare against.
-     */
-    public function testGuidedSettingsHasNoVariantSectionForAPresetWithoutVariants(): void
-    {
-        $this->catalog->activate(AgentPresets::STUCK_ORDERS_WATCH);
-
-        $gs = self::findRow($this->catalog->all(), AgentPresets::STUCK_ORDERS_WATCH)['guidedSettings'];
-
-        self::assertNull($gs['variantKind']);
-        self::assertSame([], $gs['variantOptions']);
-        self::assertFalse($gs['drift']);
     }
 
     public function testGuidedSettingsExposesRealThresholdAndScheduleValues(): void
@@ -328,23 +315,22 @@ class SkillCatalogTest extends IntegrationTestCase
     }
 
     /**
-     * A preset without tone/detail variants (Stuck orders) always saves from
-     * its own single preset text, never from whatever role_prompt currently
-     * holds -- this is what keeps repeated scope saves from piling up
+     * A save always starts from the text of the preset, never from whatever
+     * role_prompt currently holds -- this is what keeps repeated scope saves from piling up
      * duplicate sentences (see {@see SkillCatalog::saveGuidedSettings()}).
      */
-    public function testSaveGuidedSettingsWithoutVariantsResetsToThePresetBaseTextEachTime(): void
+    public function testSaveGuidedSettingsStartsFromTheTextOfThePresetEachTime(): void
     {
-        $code = AgentPresets::STUCK_ORDERS_WATCH;
+        $code = AgentPresets::CUSTOMER_REVIEWS_REPLY;
         $this->catalog->activate($code);
 
         $this->catalog->saveGuidedSettings($code, [
-            'variant' => null, 'threshold' => null, 'delayHours' => null, 'minAmount' => null,
+            'variant' => AgentPresets::TONE_WARM, 'threshold' => null, 'delayHours' => null, 'minAmount' => null,
             'time' => '11:30', 'dailyCap' => null,
             'categoryTitles' => ['Bureaux'], 'customerScope' => null,
         ]);
         $this->catalog->saveGuidedSettings($code, [
-            'variant' => null, 'threshold' => null, 'delayHours' => null, 'minAmount' => null,
+            'variant' => AgentPresets::TONE_WARM, 'threshold' => null, 'delayHours' => null, 'minAmount' => null,
             'time' => '11:30', 'dailyCap' => null,
             'categoryTitles' => ['Étagères'], 'customerScope' => null,
         ]);
@@ -352,7 +338,7 @@ class SkillCatalogTest extends IntegrationTestCase
         $definitionId = self::findRow($this->catalog->all(), $code)['agentDefinitionId'];
         $definition = AgentDefinitionQuery::create()->findPk($definitionId);
         self::assertSame(
-            AgentPresets::find($code)['rolePrompt'].' Concentre-toi uniquement sur les produits des catégories : Étagères.',
+            AgentPresets::find($code)['rolePromptVariants'][AgentPresets::TONE_WARM].' Concentre-toi uniquement sur les produits des catégories : Étagères.',
             $definition->getRolePrompt(),
         );
 

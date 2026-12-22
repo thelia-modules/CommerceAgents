@@ -40,8 +40,6 @@ final readonly class SkillCatalog
         AgentPresets::STOCK_WATCH_RESTOCK => ['labelKey' => 'Skill: Low stock and restock', 'icon' => 'bi-box-seam', 'color' => 'danger'],
         AgentDefinitionSeeder::MERCHANT_CODE => ['labelKey' => 'Skill: Conversational copilot', 'icon' => 'bi-chat-dots', 'color' => 'primary'],
         AgentPresets::CART_ABANDONED => ['labelKey' => 'Skill: Abandoned cart relaunch', 'icon' => 'bi-cart-x', 'color' => 'success'],
-        AgentPresets::STUCK_ORDERS_WATCH => ['labelKey' => 'Skill: Stuck orders', 'icon' => 'bi-hourglass-split', 'color' => 'warning'],
-        AgentPresets::PRODUCT_SHEET_AUDIT => ['labelKey' => 'Skill: Product sheet audit', 'icon' => 'bi-card-checklist', 'color' => 'info'],
     ];
 
     /**
@@ -316,7 +314,7 @@ final readonly class SkillCatalog
      * activated skill from the real `agent_definition`/`agent_trigger` rows,
      * never from the preset defaults -- those only seeded the row once at
      * {@see self::activate()} time. `null` for the protected conversational
-     * copilot (no guided edit button, spec signalement n°3) and for a skill
+     * copilot (no guided edit button) and for a skill
      * that was never activated (no row to read settings from -- `editUrl`
      * stays null too in that case, so the template never renders the button).
      *

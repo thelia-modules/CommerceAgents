@@ -54,68 +54,56 @@ class UpdateSqlIdempotencyTest extends TestCase
         }
     }
 
-    public function testAddColumnStatementsAreGuarded(): void
+    public function testNoStatementUsesAGuardOfMariaDbOnly(): void
     {
         foreach (self::updateFiles() as $file) {
             $sql = self::withoutLineComments((string) file_get_contents($file));
 
-            preg_match_all('/ADD COLUMN\s+(?!IF NOT EXISTS)(\S+)/i', $sql, $matches);
-
-            // MySQL has no ADD COLUMN IF NOT EXISTS: a prepared statement run only when information_schema
-            // says the column is missing is guarded too (0.5.0.sql).
-            $unguarded = array_values(array_filter(
-                $matches[1],
-                static fn (string $column): bool => 1 !== preg_match(
-                    "/NOT EXISTS \\(SELECT 1 FROM `information_schema`\\.`COLUMNS` WHERE .*`COLUMN_NAME` = '".preg_quote(trim($column, '`'), '/')."'\\)/",
-                    $sql,
-                ),
-            ));
-
-            self::assertSame(
-                [],
-                $unguarded,
-                basename($file).' has an ADD COLUMN without IF NOT EXISTS nor an information_schema check: replaying it against an already-migrated schema would fail with "duplicate column".',
-            );
-        }
-    }
-
-    public function testAddIndexStatementsAreGuarded(): void
-    {
-        foreach (self::updateFiles() as $file) {
-            $sql = self::withoutLineComments((string) file_get_contents($file));
-
-            preg_match_all('/ADD INDEX\s+(?!IF NOT EXISTS)/i', $sql, $matches);
+            preg_match_all('/\b(?:ADD|DROP|MODIFY|CHANGE)\s+(?:COLUMN|INDEX|KEY|CONSTRAINT|FOREIGN KEY)\s+IF\s+(?:NOT\s+)?EXISTS/i', $sql, $matches);
 
             self::assertSame(
                 [],
                 $matches[0],
-                basename($file).' has an ADD INDEX without IF NOT EXISTS: replaying it against an already-migrated schema would fail with "duplicate key name".',
+                basename($file).' guards an ALTER with IF [NOT] EXISTS: MySQL answers with a syntax error (1064). Run a prepared statement only when information_schema says so, as 0.5.0.sql does.',
             );
         }
     }
 
+    public function testAddColumnStatementsAreGuarded(): void
+    {
+        $this->assertGuardedByInformationSchema('/ADD COLUMN\s+`?(\w+)`?/i', 'COLUMNS', 'COLUMN_NAME', 'duplicate column');
+    }
+
+    public function testAddIndexStatementsAreGuarded(): void
+    {
+        $this->assertGuardedByInformationSchema('/ADD INDEX\s+`?(\w+)`?/i', 'STATISTICS', 'INDEX_NAME', 'duplicate key name');
+    }
+
     /**
-     * ADD CONSTRAINT (foreign keys) has no IF NOT EXISTS form in MariaDB, so a
-     * bare `ADD CONSTRAINT` outside of a CREATE TABLE (which is atomically
-     * guarded by IF NOT EXISTS already) must instead be wrapped in a guarded
-     * DELIMITER $$ ... procedure that checks information_schema first (0.3.2.sql),
-     * or run as a prepared statement only when information_schema says the
-     * constraint is missing (0.5.0.sql).
+     * A bare `ADD CONSTRAINT` outside of a CREATE TABLE (which is atomically guarded by IF NOT EXISTS already) is
+     * run as a prepared statement only when information_schema says the constraint is missing.
      */
-    public function testStandaloneAddConstraintStatementsAreGuardedByAProcedure(): void
+    public function testAddConstraintStatementsAreGuarded(): void
+    {
+        $this->assertGuardedByInformationSchema('/ALTER TABLE `\w+` ADD CONSTRAINT `(\w+)`/i', 'TABLE_CONSTRAINTS', 'CONSTRAINT_NAME', 'duplicate key name');
+    }
+
+    private function assertGuardedByInformationSchema(string $added, string $view, string $column, string $error): void
     {
         foreach (self::updateFiles() as $file) {
             $sql = self::withoutLineComments((string) file_get_contents($file));
 
-            if (!preg_match('/^\s*ALTER TABLE.*\bADD CONSTRAINT\b/ims', $sql)) {
-                continue;
-            }
+            preg_match_all($added, $sql, $matches);
 
-            self::assertMatchesRegularExpression(
-                '/(DELIMITER \$\$.*information_schema.*DELIMITER ;|information_schema.*\bPREPARE\b.*\bEXECUTE\b)/is',
-                $sql,
-                basename($file).' has a standalone ALTER TABLE ... ADD CONSTRAINT: replaying it against an already-migrated schema would fail with "duplicate key name" since MariaDB has no ADD CONSTRAINT IF NOT EXISTS -- guard it with an information_schema check inside a DELIMITER $$ procedure, as 0.3.2.sql does.',
-            );
+            $unguarded = array_values(array_filter(
+                $matches[1],
+                static fn (string $name): bool => 1 !== preg_match(
+                    '/SELECT 1 FROM `information_schema`\.`'.$view.'`[^;]*?`'.$column."` = '".$name."'/",
+                    $sql,
+                ),
+            ));
+
+            self::assertSame([], $unguarded, basename($file).' adds without an information_schema check: replaying it against an already-migrated schema would fail with "'.$error.'".');
         }
     }
 }

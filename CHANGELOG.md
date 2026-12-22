@@ -2,6 +2,45 @@
 
 Release notes of the `CommerceAgents` module. `README.md` describes how the module works; this file records what changed and when.
 
+## 0.5.2 — one reminder per abandoned cart, consent for the e-mails of the agents, quality gates
+
+### Added
+
+- An e-mail proposed by a scheduled or triggered agent carries an unsubscribe link, in the text and the HTML parts and in the `List-Unsubscribe` headers, in the language of the recipient. The link needs no sign-in: it opens a confirmation page (`/agent/unsubscribe/...`) whose button, or the one-click unsubscription of the mail program, takes the address off the newsletter list.
+
+### Fixed
+
+- A queued run is executed once. The cron, started every minute, and the back-office fallback could drain the queue at the same time: the model was paid twice, the same e-mail was proposed twice and the daily cap could be exceeded. One pass runs at a time now (`symfony/lock`), and each run is taken by a single executor in the database.
+- The update of the module no longer fails on MySQL: the scripts 0.3.2, 0.3.3, 0.3.4 and 0.3.8 used `ADD COLUMN IF NOT EXISTS`, which only MariaDB knows (error 1064).
+- Saving an agent keeps the triggers it already had. They were deleted and created again, which lost the link of the past runs to their trigger, restarted the daily cap, sent the stock alerts of the day a second time and could skip a scheduled run that was due.
+- When the unsubscribe link cannot be built because the application has no secret, the error says so instead of blaming the address of the shop.
+- The daily cap of an agent whose runs need the newsletter consent is applied when a run starts, and counts only the runs that reached the model. Accounts created without a subscription no longer keep a subscriber from being written to; a run over the cap ends as "Skipped: daily limit reached", without a call to a model.
+- Saving an agent from its screen keeps the daily cap and the minimum cart amount of its triggers, which the screen does not show. A trigger unchecked then checked again starts from the defaults.
+- The "Abandoned cart relaunch" agent proposes one e-mail per abandoned cart. It proposed a new one every day for as long as the cart stayed abandoned. Only the last reminder of a customer counts: the customer is reminded again when the cart no longer holds what that reminder was about (quantities and bundle components included), or when an order was placed since. A run that failed or was stopped by the budget before proposing anything is tried again the next day. Only the last cart a customer created is reminded, never the older ones left behind, and the carts the shop creates for the installments of a subscription do not count. A cart left untouched for more than 30 days past the delay of the agent is no longer reminded. After the update, a cart already chased by an earlier version can be proposed one last time, as can a cart that holds a bundle.
+- A run whose process was stopped (deployment, memory) no longer stays "Running" for ever, its cart counted as chased. A pass closes as failed the running runs that have not moved for 6 hours, and an error right after a run is taken closes it at once. A run that ends after having been closed stays closed.
+- Two shops of the same server no longer wait for each other: the name of the lock of a pass is specific to the installation.
+- Deleting an agent while its runs are being executed no longer stops the pass: the next runs are executed.
+- An agent with several triggers on the same event or schedule type keeps the conditions of each of them when it is saved from its screen.
+- "Reset to preset" is offered only when the preset of the agent still exists. It emptied the mission of an agent made from no preset or from one since removed.
+- The same agent is told when the cart was last changed. Its mission names a delay of 24 hours that it had no way to check, so it could end its run without proposing any e-mail.
+- The chat of the storefront is on the page only when the configuration page of the module says the assistant is ready: it was shown without a connection, a model or a monthly budget, and could only reply that it was not available. A budget spent during the month still lets it show. With the shared page cache, the change shows once the cached pages expire.
+- The answers of the chat when the AI refuses or fails, and the errors of the coupon and newsletter cards, are written in the language of the reader.
+
+### Removed
+
+- The "Stuck orders" and "Product sheet audit" presets, from the agent wizard and from the skills library. The agents have no tool that lists the orders, nor one that reads the descriptions of the products, so neither could do what it announced. An agent already created from one of them stays in place and can be edited, disabled or deleted.
+
+### Changed
+
+- An e-mail to a customer needs their newsletter subscription, unless an administrator asks for it in a chat of the back office or an MCP client does: every e-mail of a scheduled or triggered agent, service e-mails included, and a call of unknown origin. The e-mail tool refuses to propose, and an approval fails when the customer left the list since the proposal. This also applies to the proposals still waiting when the module is updated.
+- The abandoned cart trigger queues no run for a customer who did not subscribe. An agent that only tells the merchant about abandoned carts no longer sees the carts of these customers.
+- The "Welcome new customers" agent waits 30 minutes after the account is created, then runs only for a customer who subscribed: otherwise the run ends as "Skipped: no consent", without a call to a model. The update puts these conditions on the agents already created from the preset that can write to customers.
+- The unsubscribe link is built on the configured address of the shop only (`url_site`, or the domain of the language): without it, the approval of a commercial e-mail fails.
+- `composer.json` requires `thelia/core` `^3.3`, the version `Config/module.xml` already asked for: Composer refuses the module on an older Thelia instead of letting the activation fail.
+- The review of the proactive messages (`docs/ai-act-article-5-review.md`) covers the e-mails proposed by the agents, their consent and unsubscription, and the messages that follow each other.
+- The CI of the module checks the coding style (`.php-cs-fixer.dist.php`) and runs PHPStan at level 6 (`phpstan.neon.dist`), in addition to the shared module CI.
+- The warning of `README.md` about visitors who drop their cookie applies to Thelia 3.3.0 only: from 3.3.1 the core counts their IP address as well.
+
 ## 0.5.1 — the configuration page says what each assistant is missing
 
 ### Changed

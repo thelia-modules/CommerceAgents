@@ -6,8 +6,10 @@ namespace CommerceAgents\Tests\Controller\Admin;
 
 use CommerceAgents\Model\AgentDefinition;
 use CommerceAgents\Model\AgentTriggerQuery;
+use CommerceAgents\Service\AgentPresets;
 use CommerceAgents\Service\Run\AgentRunQueue;
 use CommerceAgents\Service\Run\AgentTriggerType;
+use CommerceAgents\Tests\Support\NewsletterRows;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Event\TheliaEvents;
 use Thelia\Test\FixtureFactory;
@@ -66,6 +68,7 @@ final class AgentsControllerTriggersTest extends WebIntegrationTestCase
 
         $factory = $this->createFixtureFactory();
         $customer = $factory->customer($factory->customerTitle());
+        NewsletterRows::subscribe($customer->getEmail());
         $cart = $factory->cart($customer);
         $product = $factory->product($factory->category(), $factory->taxRule(), $factory->currency());
         $factory->cartItem($cart, $product);
@@ -136,6 +139,38 @@ final class AgentsControllerTriggersTest extends WebIntegrationTestCase
         self::assertSame($agent->getId(), $runs[0]->getAgentDefinitionId());
     }
 
+    public function testSavingAWelcomeAgentFromItsScreenKeepsItsConditions(): void
+    {
+        $agent = $this->createAgentDefinition();
+        $agent->setPresetCode(AgentPresets::WELCOME_NEW_CUSTOMER)->save($this->getPropelConnection());
+
+        $this->saveAgent($agent, ['trigger_new_customer' => '1', 'capabilities' => ['customer.profile.read']]);
+
+        $trigger = AgentTriggerQuery::create()->filterByAgentDefinitionId($agent->getId())->findOne();
+        self::assertSame(['requires_newsletter' => true, 'delay_minutes' => 30], json_decode((string) $trigger->getConditions(), true));
+    }
+
+    public function testSavingFromTheScreenKeepsTheConditionsItDoesNotShowWhileTheTriggerStaysChecked(): void
+    {
+        $agent = $this->createAgentDefinition();
+        $fields = ['trigger_cart_abandoned' => '1', 'trigger_cart_abandoned_hours' => '6', 'trigger_schedule' => '1'];
+        $this->saveAgent($agent, $fields);
+        foreach (AgentTriggerQuery::create()->filterByAgentDefinitionId($agent->getId())->find() as $trigger) {
+            $trigger->setConditions(AgentTriggerType::CRON === $trigger->getType() ? '{"max_per_day":2}' : '{"delay_hours":6,"min_amount":50,"max_per_day":3}')
+                ->save($this->getPropelConnection());
+        }
+
+        $this->saveAgent($agent, ['trigger_cart_abandoned_hours' => '12'] + $fields);
+
+        self::assertEquals(['delay_hours' => 12, 'min_amount' => 50, 'max_per_day' => 3], $this->conditionsOf($agent, AgentTriggerType::ABANDONED_CART));
+        self::assertSame(['max_per_day' => 2], $this->conditionsOf($agent, AgentTriggerType::CRON));
+
+        $this->saveAgent($agent, ['trigger_schedule' => '1']);
+        $this->saveAgent($agent, $fields);
+
+        self::assertSame(['delay_hours' => 6], $this->conditionsOf($agent, AgentTriggerType::ABANDONED_CART), 'a trigger checked again starts from the default');
+    }
+
     public function testOrderStatusChangeTriggerIsPersistedAsARealTheliaEventAndRespectsTheSelectedStatuses(): void
     {
         $agent = $this->createAgentDefinition();
@@ -162,6 +197,16 @@ final class AgentsControllerTriggersTest extends WebIntegrationTestCase
             ['status_id' => 7],
         );
         self::assertSame([], $nonMatching, 'a status not selected in the wizard must never trigger a run');
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function conditionsOf(AgentDefinition $agent, string $type): ?array
+    {
+        $trigger = AgentTriggerQuery::create()->filterByAgentDefinitionId($agent->getId())->filterByType($type)->findOne();
+
+        return json_decode((string) $trigger?->getConditions(), true);
     }
 
     /**

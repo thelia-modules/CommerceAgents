@@ -43,6 +43,8 @@ final readonly class AgentRunsController
         AgentRunQueue::STATUS_DONE => 'Done',
         AgentRunQueue::STATUS_FAILED => 'Failed',
         AgentRunQueue::STATUS_SKIPPED_BUDGET => 'Budget exceeded',
+        AgentRunQueue::STATUS_SKIPPED_CONSENT => 'Skipped: no consent',
+        AgentRunQueue::STATUS_SKIPPED_CAP => 'Skipped: daily limit reached',
     ];
 
     public function __construct(
@@ -224,6 +226,8 @@ final readonly class AgentRunsController
         [$label, $class] = match ($status) {
             AgentRunQueue::STATUS_DONE => ['Success', 'text-bg-success'],
             AgentRunQueue::STATUS_FAILED, AgentRunQueue::STATUS_SKIPPED_BUDGET => ['Failed', 'text-bg-danger'],
+            AgentRunQueue::STATUS_SKIPPED_CONSENT => ['Skipped: no consent', 'text-bg-secondary'],
+            AgentRunQueue::STATUS_SKIPPED_CAP => ['Skipped: daily limit reached', 'text-bg-secondary'],
             default => ['In progress', 'text-bg-secondary'],
         };
 

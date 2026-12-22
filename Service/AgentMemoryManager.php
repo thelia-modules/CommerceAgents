@@ -29,7 +29,7 @@ final readonly class AgentMemoryManager
 
     /**
      * All entries for the agent, including disabled ones, newest first —
-     * what the "Memory" tab lists (plan §2: "afficher son origine et sa date").
+     * what the "Memory" tab lists ("afficher son origine et sa date").
      *
      * @return list<AgentMemory>
      */

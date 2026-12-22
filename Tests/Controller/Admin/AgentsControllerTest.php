@@ -12,6 +12,7 @@ use CommerceAgents\Service\AgentDefinitionSeeder;
 use CommerceAgents\Service\AgentMemoryManager;
 use CommerceAgents\Service\AgentPresets;
 use CommerceAgents\Service\Run\AgentRunQueue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Model\ModuleQuery;
@@ -56,7 +57,7 @@ final class AgentsControllerTest extends WebIntegrationTestCase
 
         $html = (string) $this->client->getResponse()->getContent();
         self::assertStringContainsString('data-testid="agent-effective-prompt"', $html);
-        self::assertStringContainsString('data-testid="agent-role-prompt-reset"', $html);
+        self::assertStringNotContainsString('data-testid="agent-role-prompt-reset"', $html, 'a built-in assistant has no preset to go back to');
         self::assertStringContainsString('id="agent-memory"', $html);
         self::assertStringContainsString('data-testid="agent-memory-empty"', $html);
     }
@@ -70,6 +71,36 @@ final class AgentsControllerTest extends WebIntegrationTestCase
         $html = (string) $this->client->getResponse()->getContent();
         self::assertStringContainsString('data-testid="agent-effective-prompt"', $html);
         self::assertStringContainsString('data-testid="agent-effective-prompt-text"', $html);
+    }
+
+    public function testTheResetToPresetButtonCarriesTheTextOfThePresetOfTheAgent(): void
+    {
+        $agent = $this->createAgentDefinition();
+        $agent->setPresetCode(AgentPresets::STOCK_WATCH_RESTOCK)->save($this->getPropelConnection());
+
+        $this->assertPageRenders(\sprintf('/admin/module/CommerceAgents/agents/%d/edit', $agent->getId()));
+
+        $button = $this->client->getCrawler()->filter('#agent-role-prompt-reset');
+        self::assertSame(AgentPresets::find(AgentPresets::STOCK_WATCH_RESTOCK)['rolePrompt'], $button->attr('data-reset-value'));
+    }
+
+    #[DataProvider('agentsWithoutAPresetText')]
+    public function testTheResetToPresetButtonIsHiddenWithoutATextToGoBackTo(?string $presetCode): void
+    {
+        $agent = $this->createAgentDefinition();
+        $agent->setPresetCode($presetCode)->save($this->getPropelConnection());
+
+        $this->assertPageRenders(\sprintf('/admin/module/CommerceAgents/agents/%d/edit', $agent->getId()));
+
+        self::assertCount(0, $this->client->getCrawler()->filter('#agent-role-prompt-reset'));
+    }
+
+    /**
+     * @return array<string, array{0: ?string}>
+     */
+    public static function agentsWithoutAPresetText(): array
+    {
+        return ['made from no preset' => [null], 'made from a preset since removed' => ['removed-preset']];
     }
 
     public function testAddingAMemoryEntryThroughTheFormMakesItAppearInTheList(): void

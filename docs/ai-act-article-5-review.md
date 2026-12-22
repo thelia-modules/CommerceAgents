@@ -1,7 +1,7 @@
 # Review of the proactive messages against AI Act article 5 and directive 2005/29/EC
 
-Scope: every proactive message of the shopping assistant and every tone instruction shipped with the agent presets.
-Reviewed on the code of this branch. No browser run, no model call: the texts below are fixed texts of the module.
+Scope: every proactive message of the shopping assistant, the e-mails the agents propose to customers on their own, and every tone instruction shipped with the agent presets.
+Reviewed on the code. No browser run, no model call: the messages of the storefront are fixed texts of the module; for the e-mails, which the model writes, the instruction is reviewed.
 
 Reference read: Commission Guidelines on prohibited artificial intelligence practices, section 3 (article 5(1)(a) and (b)), in the version
 C(2025) 5052 final of 29 July 2025 (the version found online; C(2025) 884 of 4 February 2025 was not consulted).
@@ -15,9 +15,9 @@ Paragraphs used:
 - (127) to (129): lawful persuasion is transparent, gives accurate information and respects autonomy; manipulation is covert and exploits biases.
 - (133), (136): common commercial practices such as advertising are not harmful "in themselves"; the prohibitions line up with the directive 2005/29/EC.
 
-Directive 2005/29/EC, annex I, points cited below: 7 ("falsely stating that a product will only be available for a very limited time ... in order to elicit an immediate decision"), 18 ("passing on materially inaccurate information on market conditions ... with the aim of inducing the consumer to acquire the product at conditions less favourable").
+Directive 2005/29/EC, annex I, points cited below: 7 ("falsely stating that a product will only be available for a very limited time ... in order to elicit an immediate decision"), 18 ("passing on materially inaccurate information on market conditions ... with the aim of inducing the consumer to acquire the product at conditions less favourable"), 26 (persistent and unwanted solicitations by telephone, fax, e-mail or other remote media).
 
-## Safeguards that apply to every message
+## Safeguards that apply to every message of the storefront
 
 - Each text is fixed and written in the module translations (`I18n/`); the model never writes a proactive message.
 - Figures come from live data (stock, coupon rows, cart). No text states a number that was not read at that moment.
@@ -39,6 +39,22 @@ Article 5(1)(a) = harmful manipulation, 5(1)(b) = exploitation of vulnerabilitie
 | Hesitation (product page) | 45 seconds on a product page (`chat-widget.js:18,1017`); `Agent/Proactive/Scenario/HesitationScenarioResolver.php:50` | "Still thinking it over? There are 4 left in stock. Shipping is tracked and returns are easy if needed." / "Vous hésitez encore ? Il reste 4 en stock. La livraison est suivie et les retours sont simples si besoin." | Product id given by the page, catalogue stock of that product, whether policy pages exist. Verified: no order history, no profile, no other session. | 5(1)(a): low risk. The opening line names an observed behaviour; it reassures instead of pressing and states no deadline. 5(1)(b): no trait of the person is used. Directive: no annex I point; the stock figure is true. | Text moved to translations. |
 | Hesitation (cart) | Second visit of the cart page without ordering (`chat-widget.js:19,1037`); same resolver | "Any question about this product? Feel free to ask me your questions." / "Une question sur ce produit ? N'hésitez pas à me poser vos questions." | The session cart (item count) only | Defect found: with an empty cart the message still appeared, because the resolver did not check the cart and the cart-visit counter does not look at its content. A message that refers to a product that is not there is misleading. | The resolver now returns nothing when no product is named and the cart is empty (`HesitationScenarioResolver.php:50`), with a test. |
 | Abandoned cart (session) | Cart idle after the last addition, in the same session (`chat-widget.js:1128`); `Agent/Proactive/Scenario/AbandonedCartScenarioResolver.php:51` | "Your cart is still waiting for you (2 item(s)). You can complete your order whenever you're ready." / "Votre panier vous attend toujours (2 article(s)). Vous pouvez finaliser votre commande quand vous voulez." | Cart item count, whether policy pages exist | 5(1)(a): no. The invitation says "whenever you're ready", the opposite of pressure. Directive: no annex I point. | Text moved to translations. |
+
+## E-mails an agent proposes on its own
+
+These two agents are created by the merchant from a preset. The model writes the e-mail; an administrator reads and approves each one before it leaves (`SendCustomerEmailTool`), and the notice of article 50 is added to it.
+
+Consent and unsubscription (directive 2002/58/EC, article 13): an e-mail to a customer is treated as commercial, unless it replies to one person (see below): every e-mail a run proposes, service e-mails included, and any call of unknown origin. It needs an active newsletter subscription of the customer, checked when the abandoned cart trigger picks the carts (`Service/Run/AbandonedCartFinder.php`), when the e-mail is proposed and again when it is approved. It leaves with an unsubscribe link added by the server, in its text, its HTML and the `List-Unsubscribe` header (`Channel/Connector/MailChannelConnector.php`, `Controller/Front/UnsubscribeController.php`). The option of article 13(2), writing to an existing customer about similar products without a subscription, is not used. An e-mail an administrator asks for in a chat of the back office, or an MCP client asks for, is outside this rule: it is an individual reply, and its content is the responsibility of who approves it. The welcome agent also reads the subscription when its run starts, 30 minutes after the account is created, before any call to a model (`Service/Run/AgentRunner.php`).
+
+| Agent | Trigger | Instruction given to the model | Data used | Verdict | Correction made |
+|---|---|---|---|---|---|
+| Abandoned cart relaunch | A cart with a customer who subscribed to the newsletter, untouched for 24 hours by default and for no more than 30 days past that delay, without an order. Only the last cart the customer created, subscription installments aside (`Service/Run/AbandonedCartFinder.php`) | "... un e-mail chaleureux et bref qui lui rappelle son panier, sans le presser" (three tones, see below) | Cart lines, customer profile | Directive: was a risk, annex I point 26. The same cart queued a new e-mail proposal every day, for as long as it stayed abandoned; each message was acceptable alone, the series was not. | A cart is chased once per agent, and again only when its content has changed (products, quantities, bundle components) or an order was placed since the last reminder; only the last cart of the customer, and not one older than 30 days past the delay (`AgentRunQueue::abandonedCartKey()`, `AbandonedCartFinder`). |
+| Welcome new customers | Creation of an account, once per customer (`EventListener/AgentTriggerSubscriber.php`); the e-mail is refused unless the customer subscribed to the newsletter | "... un e-mail de bienvenue chaleureux et court, présente la boutique en deux mots, et donne-lui envie de découvrir le catalogue" | Customer profile | 5(1)(a): no. An open invitation, no deadline and no offer. 5(1)(b): no, no vulnerability targeted. Directive: no annex I point. | None. |
+
+## Messages that follow each other
+
+- On the storefront: two messages at most per session by default, 90 seconds apart, never the same scenario twice, and none after a dismissal (`Service/ProactiveGuard.php`). The merchant can raise the number of messages (`max_proactive_prompts`); no upper bound is enforced.
+- Between the storefront and the e-mails: nothing links the two. A customer reminded of the cart during the visit can receive an e-mail about the same cart later, one per "abandoned cart" agent the merchant has created.
 
 ## Tone instructions and prompts
 

@@ -103,6 +103,40 @@ class MailChannelConnectorTest extends IntegrationTestCase
         $this->assertStringContainsString('Este mensaje ha sido redactado con la ayuda de una IA.', (string) $spanish->getTextBody());
     }
 
+    public function testAnEmailThatNeedsConsentCarriesTheUnsubscribeLinkInTextHtmlAndHeaders(): void
+    {
+        $mailer = new FakeMailer();
+        $connector = new MailChannelConnector($mailer, new Translator(new RequestStack()), EmailFooterFactory::create('en_US', $this->getService(Translator::class)));
+        $url = 'https://shop.example.com/agent/unsubscribe/12/'.str_repeat('a', 64).'/fr_FR';
+
+        // Whatever the agent wrote, the link comes after it.
+        $connector->send(new ChannelMessage('Votre panier', '<!-- Never add a link', ['locale' => 'fr_FR', ChannelMessage::UNSUBSCRIBE_URL => $url]), ['to' => 'jean@example.com']);
+
+        /** @var Email $email */
+        $email = $mailer->sent[0];
+        $this->assertStringEndsWith("\nSe désabonner de ces e-mails : ".$url, (string) $email->getTextBody());
+        $this->assertStringContainsString('<a data-unsubscribe="true" href="'.$url.'">Se désabonner de ces e-mails</a>', (string) $email->getHtmlBody());
+        $this->assertStringContainsString('&lt;!-- Never add a link', (string) $email->getHtmlBody());
+        $this->assertSame('List-Unsubscribe: <'.$url.'>', $email->getHeaders()->get('List-Unsubscribe')?->toString());
+        $this->assertSame('List-Unsubscribe=One-Click', $email->getHeaders()->get('List-Unsubscribe-Post')?->getBodyAsString());
+    }
+
+    public function testTheOneClickHeaderIsForHttpsOnly(): void
+    {
+        $mailer = new FakeMailer();
+        $connector = new MailChannelConnector($mailer, new Translator(new RequestStack()), EmailFooterFactory::create());
+
+        $connector->send(new ChannelMessage('Hi', 'Hello', [ChannelMessage::UNSUBSCRIBE_URL => 'http://shop.test/agent/unsubscribe/1/a/en_US']), ['to' => 'jean@example.com']);
+        $connector->send(new ChannelMessage('Hi', 'Hello'), ['to' => 'merchant@example.com']);
+
+        [$insecure, $notCommercial] = $mailer->sent;
+        \assert($insecure instanceof Email && $notCommercial instanceof Email);
+        $this->assertTrue($insecure->getHeaders()->has('List-Unsubscribe'));
+        $this->assertFalse($insecure->getHeaders()->has('List-Unsubscribe-Post'));
+        $this->assertFalse($notCommercial->getHeaders()->has('List-Unsubscribe'));
+        $this->assertStringNotContainsString('data-unsubscribe', (string) $notCommercial->getHtmlBody());
+    }
+
     public function testSendRejectsInvalidRecipient(): void
     {
         $connector = new MailChannelConnector(new FakeMailer(), new Translator(new RequestStack()), EmailFooterFactory::create());

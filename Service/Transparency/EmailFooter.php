@@ -27,14 +27,36 @@ final readonly class EmailFooter
         return $this->translator->trans(self::LINE, [], CommerceAgents::DOMAIN_NAME, $locale ?? $this->localeResolver->siteDefault());
     }
 
-    public function appendToText(string $body, ?string $locale = null): string
+    public function appendToText(string $body, ?string $locale = null, ?string $unsubscribeUrl = null): string
     {
-        return rtrim($body)."\n\n-- \n".$this->line($locale);
+        $text = rtrim($body)."\n\n-- \n".$this->line($locale);
+
+        return null === $unsubscribeUrl ? $text : $text."\n".$this->trans('Unsubscribe from these e-mails: %url%', ['%url%' => $unsubscribeUrl], $locale);
     }
 
-    public function html(string $body, ?string $locale = null): string
+    public function html(string $body, ?string $locale = null, ?string $unsubscribeUrl = null): string
     {
-        return '<div>'.nl2br(htmlspecialchars(rtrim($body), \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8')).'</div>'
-            .'<hr><p><small data-ai-footer="true">'.htmlspecialchars($this->line($locale), \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8').'</small></p>';
+        $html = '<div>'.nl2br(self::escape(rtrim($body))).'</div>'
+            .'<hr><p><small data-ai-footer="true">'.self::escape($this->line($locale)).'</small></p>';
+
+        if (null === $unsubscribeUrl) {
+            return $html;
+        }
+
+        return $html.'<p><small><a data-unsubscribe="true" href="'.self::escape($unsubscribeUrl).'">'
+            .self::escape($this->trans('Unsubscribe from these e-mails', [], $locale)).'</a></small></p>';
+    }
+
+    /**
+     * @param array<string, string> $parameters
+     */
+    private function trans(string $id, array $parameters, ?string $locale): string
+    {
+        return $this->translator->trans($id, $parameters, CommerceAgents::DOMAIN_NAME, $locale ?? $this->localeResolver->siteDefault());
+    }
+
+    private static function escape(string $value): string
+    {
+        return htmlspecialchars($value, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8');
     }
 }

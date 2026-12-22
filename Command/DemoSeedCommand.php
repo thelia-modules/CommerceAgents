@@ -23,6 +23,7 @@ use CommerceAgents\Service\TriggerCatalog;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -51,6 +52,8 @@ use Thelia\Model\Lang;
 use Thelia\Model\LangQuery;
 use Thelia\Model\Module;
 use Thelia\Model\ModuleQuery;
+use Thelia\Model\Newsletter;
+use Thelia\Model\NewsletterQuery;
 use Thelia\Model\Order;
 use Thelia\Model\OrderAddress;
 use Thelia\Model\OrderProduct;
@@ -524,7 +527,7 @@ final class DemoSeedCommand extends Command
         if ($reviewsAgent !== null) {
             $run = $this->ensureSeedRun($reviewsAgent, 'reviews', 'Démo — brouillons de réponses aux avis clients générés');
             foreach ($this->selectReviewTargets(3) as $comment) {
-                $created += $this->propose($adminId, $run, 'commerceagents_draft_review_reply', 'review:'.$comment->getId(), [
+                $created += $this->propose($output, $adminId, $run, 'commerceagents_draft_review_reply', 'review:'.$comment->getId(), [
                     'review_id' => $comment->getId(),
                     'reply' => $this->draftReviewReply($comment),
                 ]);
@@ -533,7 +536,7 @@ final class DemoSeedCommand extends Command
 
         if ($stockAgent !== null && $heroPse !== null) {
             $run = $this->ensureSeedRun($stockAgent, 'stock', 'Démo — proposition de réassort sur produit en rupture imminente');
-            $created += $this->propose($adminId, $run, 'commerceagents_update_stock', VariantChanges::target($heroPse->getId()), [
+            $created += $this->propose($output, $adminId, $run, 'commerceagents_update_stock', VariantChanges::target($heroPse->getId()), [
                 'pse_id' => $heroPse->getId(),
                 'new_quantity' => self::HERO_RESTOCK_QTY,
             ]);
@@ -547,7 +550,7 @@ final class DemoSeedCommand extends Command
             ->orderByCreatedAt(Criteria::DESC)
             ->findOne();
         if ($notPaidOrder !== null) {
-            $created += $this->propose($adminId, $run, 'commerceagents_apply_coupon_to_order', OrderCoupons::target($notPaidOrder->getId()), [
+            $created += $this->propose($output, $adminId, $run, 'commerceagents_apply_coupon_to_order', OrderCoupons::target($notPaidOrder->getId()), [
                 'order_id' => $notPaidOrder->getId(),
                 'coupon_code' => 'THANKYOU5',
             ]);
@@ -560,6 +563,8 @@ final class DemoSeedCommand extends Command
             ->findOne();
         if ($processingOrder !== null) {
             $customer = $processingOrder->getCustomer();
+            // An e-mail of a run needs the newsletter consent. A customer who left the list is not put back.
+            $this->subscribeUnlessKnown($customer);
             $body = \sprintf(
                 "Bonjour %s,\n\nVotre commande %s n'a pas encore été expédiée alors qu'elle a été passée il y a plus de 48 heures. "
                 .'Nous préparons votre colis en priorité et vous tiendrons informé(e) dès son départ. '
@@ -567,7 +572,7 @@ final class DemoSeedCommand extends Command
                 $customer->getFirstname(),
                 $processingOrder->getRef(),
             );
-            $created += $this->propose($adminId, $run, 'commerceagents_send_email_to_customer', 'customer:'.$customer->getId(), [
+            $created += $this->propose($output, $adminId, $run, 'commerceagents_send_email_to_customer', 'customer:'.$customer->getId(), [
                 'customer_id' => (int) $customer->getId(),
                 'subject' => \sprintf('Votre commande %s est en cours de préparation', $processingOrder->getRef()),
                 'body' => $body,
@@ -582,11 +587,11 @@ final class DemoSeedCommand extends Command
     /**
      * One proposal through the registry of the core, as the administrator would get it from an agent run: the same
      * rights, the same validation, the same row waiting in the approval console. Returns 1 when a proposal was
-     * created, 0 when one is already waiting for that target or the tool refused.
+     * created, 0 when one is already waiting for that target or the tool refused, which is written out.
      *
      * @param array<string, mixed> $arguments
      */
-    private function propose(int $adminId, AgentRun $run, string $toolName, string $target, array $arguments): int
+    private function propose(OutputInterface $output, int $adminId, AgentRun $run, string $toolName, string $target, array $arguments): int
     {
         if ($this->approvals->hasPending($toolName, $target)) {
             return 0;
@@ -596,7 +601,28 @@ final class DemoSeedCommand extends Command
         $offer = $this->toolRegistry->offer($context, [$toolName]);
         $result = $this->toolRegistry->call(new AiToolCall('demo_seed_'.uniqid(), $toolName, $arguments), $offer->context);
 
-        return AiToolCallStatus::PendingApproval === $result->status ? 1 : 0;
+        if (AiToolCallStatus::PendingApproval === $result->status) {
+            return 1;
+        }
+
+        $reason = $result->content['message'] ?? $result->content['error'] ?? $result->status->value;
+        $output->writeln(\sprintf('<comment>Proposal of %s for %s refused: %s</comment>', $toolName, $target, OutputFormatter::escape((string) $reason)));
+
+        return 0;
+    }
+
+    private function subscribeUnlessKnown(Customer $customer): void
+    {
+        if (NewsletterQuery::create()->filterByEmail($customer->getEmail())->exists()) {
+            return;
+        }
+
+        (new Newsletter())
+            ->setEmail($customer->getEmail())
+            ->setFirstname($customer->getFirstname())
+            ->setLastname($customer->getLastname())
+            ->setLocale($customer->getCustomerLang()->getLocale())
+            ->save();
     }
 
     /**

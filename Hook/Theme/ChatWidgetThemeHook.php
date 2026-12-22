@@ -6,6 +6,7 @@ namespace CommerceAgents\Hook\Theme;
 
 use CommerceAgents\Agent\AgentRuntime;
 use CommerceAgents\Service\AgentConfigService;
+use CommerceAgents\Service\AiReadiness;
 use CommerceAgents\Service\Locale\AssistantLocaleResolver;
 use CommerceAgents\Service\Shopping\AccountSummaryProvider;
 use CommerceAgents\Service\Shopping\TheliaCartGateway;
@@ -51,6 +52,7 @@ final readonly class ChatWidgetThemeHook implements ThemeHookInterface
         private Environment $twig,
         private AssistantLocaleResolver $localeResolver,
         private ChatNotice $chatNotice,
+        private AiReadiness $readiness,
     ) {
     }
 
@@ -61,7 +63,9 @@ final readonly class ChatWidgetThemeHook implements ThemeHookInterface
 
     public function render(string $hookName, array $parameters): string
     {
-        if (!$this->configService->isFrontChatEnabled()) {
+        // Same answer as the configuration page: without a budget, a connection or a model, the chat could only say that
+        // it is not available. A budget spent during the month is not seen here, the gateway refuses the message.
+        if (!$this->configService->isFrontChatEnabled() || !$this->readiness->forUsage(AgentRuntime::SHOPPING_USAGE)->isReady()) {
             return '';
         }
 

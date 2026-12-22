@@ -12,14 +12,14 @@ Inspired by the [anthropics/commerce-agents](https://github.com/anthropics/comme
 
 ## Requirements
 
-- Thelia 3.0 with the `default-twig` back-office theme (the merchant pages extend its layout and use its repositories)
+- Thelia 3.3 or later with the `default-twig` back-office theme (the merchant pages extend its layout and use its repositories)
 - PHP 8.3 or later
 - A connection to an AI provider in the AI settings of Thelia, with a model assigned to the "fast" and "standard" ranges
 - The core **Comment** module, **activated before CommerceAgents** (see [Installation](#installation) below) — it is not part of the module set `bin/install` activates by default on a fresh Thelia install, so this is a manual step
 
 ## Installation
 
-> **⚠️ Production warning.** Never expose `/agent/chat*` on the public internet without an upstream rate-limit. The limit of the AI layer is per actor, and the actor of a visitor is the session: a bare `curl` loop that drops its cookie on every request gets a fresh window and burns LLM budget. See [Production deployment prerequisites](#production-deployment-prerequisites) below before going live.
+> **⚠️ Production warning.** Under Thelia 3.3.0, never expose `/agent/chat*` on the public internet without an upstream rate-limit: the limit of the AI layer is per actor, and the actor of a visitor is the session, so a bare `curl` loop that drops its cookie on every request gets a fresh window and burns LLM budget. From Thelia 3.3.1 the core counts the IP address as well; an upstream limit stays advisable. See [Production deployment prerequisites](#production-deployment-prerequisites) below before going live.
 
 > **⚠️ Comment is a hard prerequisite.** `Hook\Admin\ReviewsTabHook` reads the core `Comment` module's back-office presenter to add the product "Reviews" tab. Activate `Comment` **before** `CommerceAgents` — on a fresh `bin/install`, `Comment` is not among the modules the core installer activates, so this is always a manual step. If Comment ends up inactive anyway, the container still compiles (the dependency is wired with `nullOnInvalid()`) and the tab simply doesn't render — but the "Customer reviews replies" configurable agent preset stays unavailable too (see `ModuleAvailability`).
 
@@ -35,7 +35,7 @@ php Thelia cache:clear
 
 Activation creates the module's tables (see **Database** below). Upgrades run the SQL files in `Config/update/`.
 
-Then set up an AI connection in the AI settings of Thelia (key, model for the "fast" and "standard" ranges) and give the shopping assistant a monthly budget: a public usage without a budget stays inactive. The front widget and both assistants stay silent until they can work; **Modules › CommerceAgents › Configure** lists each one with what it still needs (see [Setting up the AI](#setting-up-the-ai)).
+Then set up an AI connection in the AI settings of Thelia (key, model for the "fast" and "standard" ranges) and give the shopping assistant a monthly budget: a public usage without a budget stays inactive. The front widget is not on the page and both assistants stay silent until they can work; **Modules › CommerceAgents › Configure** lists each one with what it still needs (see [Setting up the AI](#setting-up-the-ai)).
 
 > **⚠️ `module:refresh` is not just an install step: run it on every release too.** `php Thelia module:refresh` is what makes Thelia re-read `Config/module.xml` and update the `module.version` row in the database. A deploy that updates the module's code **without** also running `module:refresh` leaves the back office reporting the *old* version indefinitely, and the files of `Config/update/` are not applied. Treat it as a mandatory step of **every** deploy that updates this module's code:
 >
@@ -46,11 +46,13 @@ Then set up an AI connection in the AI settings of Thelia (key, model for the "f
 
 ## Production deployment prerequisites
 
-The module's own guardrails (the rate limit and the budgets of the AI layer of Thelia, server-side scope checks) assume the surrounding environment is sane. Three prerequisites below are **not implemented in the module's code on purpose** — they are operational, not application concerns — and were called out by the [security audit](docs/security-audit-commerceagents.md) (findings M1, B1, B6). Apply all three before pointing a real domain at a store running CommerceAgents.
+The module's own guardrails (the rate limit and the budgets of the AI layer of Thelia, server-side scope checks) assume the surrounding environment is sane. Three prerequisites below are **not implemented in the module's code on purpose** — they are operational, not application concerns — and were called out by the [security audit](docs/security-audit-commerceagents.md) (findings M1, B1, B6). Apply all three before pointing a real domain at a store running CommerceAgents (M1 is required under Thelia 3.3.0 and advisable above).
 
 ### M1 — Rate-limit `/agent/chat*` by IP
 
-**Risk.** The AI layer limits the calls of a visitor per minute and per day, and the monthly budget of the public usage caps the spend, but an anonymous visitor is identified by the session: a client that drops its cookie on every request gets a fresh window (the limiter falls back to the IP only when there is no session). The server-side limit is a second line, not a replacement for this one.
+**Risk.** The AI layer limits the calls of a visitor per minute and per day, and the monthly budget of the public usage caps the spend. Under Thelia 3.3.0 an anonymous visitor is identified by the session: a client that drops its cookie on every request gets a fresh window (the limiter falls back to the IP only when there is no session), so the upstream limit is the only thing that stops it. From Thelia 3.3.1 the core counts a visitor twice, by session and by IP address, and dropping the cookie no longer opens a new window; an upstream limit is then a second line, which refuses a flood before PHP runs.
+
+Behind a reverse proxy or a CDN, declare it as a trusted proxy of the application: otherwise every visitor has the address of the proxy, and they all share one window.
 
 **Recommended value.** Something in the region of 10 requests/minute per IP with a small burst allowance — adjust to real traffic once you have some.
 
@@ -270,8 +272,12 @@ Triggers (`agent_trigger`) decide when a configurable agent runs. No trigger eve
 |---|---|---|
 | `event` | One of the whitelisted Thelia events (`event_name`): order paid, order status changed, new customer account | `target_statuses` (status ids, order status change only), `min_amount` |
 | `cron` | Its own `cron_expression` (« Planification ») | — |
-| `abandoned_cart` | `cron_expression`, then a query for carts with items and no order, older than `delay_hours` | `delay_hours` (default 24) |
+| `abandoned_cart` | `cron_expression`, then a query for carts with items and no order, older than `delay_hours` by 30 days at most — the last cart each customer created, not the older ones | `delay_hours` (default 24) |
 | `low_stock` | `cron_expression`, then a query for visible sale elements at or under `threshold` | `threshold` (default 5) |
+
+A cart left untouched for more than 30 days past the delay is not reminded: with a delay of 24 hours a cart is reminded between 1 and 31 days after its last change, with a delay of 45 days between 45 and 75 days. The carts the shop creates for the installments of a subscription are ignored.
+
+An abandoned cart is reminded once: nothing more is queued for the customer while the last reminder of that agent is about what the cart holds (products, quantities, bundle components) and no order was placed since. A copy of the cart under a new id (sign-in) or a change of currency is the same content. A run that failed or was stopped by the budget before proposing anything does not count. Only the last reminder is compared: a cart that goes from one content to another that was never reminded (too recent at the time of a pass, under the minimum amount), then back, is not reminded again.
 
 **Install a real cron** (recommended):
 
@@ -279,7 +285,21 @@ Triggers (`agent_trigger`) decide when a configurable agent runs. No trigger eve
 * * * * * php /path/to/thelia Thelia commerce-agents:run-due >> var/log/commerce-agents-run-due.log 2>&1
 ```
 
+One pass runs at a time: a pass that starts while another one is still running leaves without doing anything, and a manual run it queued is taken by a later pass. The pass is held by a `symfony/lock` lock (`LOCK_DSN` of the shop: use a store shared by all the servers when several run the command), and each run is also taken by a single executor in the database. The name of the lock is specific to the installation (application secret and database), so two shops of one server do not wait for each other. A run whose process was killed (deployment, memory) stays "Running" until a pass finds that it has not moved for 6 hours: it is then closed as failed. A live run moves at each step of the model, however long it lasts.
+
 Without one, a **pseudo-cron fallback** drains the queue from back-office traffic once the real cron has not ticked for 10 minutes, at most once every 5 minutes — enough to keep triggers moving on a store with no crontab access, never a substitute for one at any real volume.
+
+### E-mails to customers: consent and unsubscription
+
+An e-mail proposed with `commerceagents_send_email_to_customer` is a commercial e-mail and needs the consent of the customer: an active row for their address in the newsletter list of the shop, compared without regard to case. Every e-mail a run of an agent writes with this tool is concerned, a service e-mail too (a late order, a follow-up). Two origins are not, because the e-mail replies to one person: a chat of an administrator in the back office, and an MCP client. A call whose origin the module does not know needs the consent.
+
+- The `abandoned_cart` trigger leaves out the carts of customers without it, before any run and any call to a model. This also applies to an agent that only tells the merchant about these carts.
+- The tool refuses the proposal otherwise, and reads the consent again when the administrator amends or approves it: a customer who left the list in between gets nothing. An approval then ends as failed, an amendment is refused and leaves the proposal pending.
+- The "Welcome new customers" agent waits 30 minutes after the account is created, the time for the customer to subscribe, then starts only for a customer on the list. Otherwise the run ends as "Skipped: no consent" without calling a model. The daily cap is applied when such a run starts, after the consent: only the runs that reached the model count, and a run over the cap ends as "Skipped: daily limit reached" without calling it. A waiting run or one without consent takes no place. These two conditions (`requires_newsletter`, `delay_minutes`) come from the preset and are put back each time the agent is saved. Without the capability `customer.profile.read` the agent cannot write to customers: it runs at once, for every new customer. An agent with a "new customer" trigger that was not created from the preset has no condition.
+- The e-mail carries an unsubscribe link in the language of the recipient, in its text and HTML parts, and the `List-Unsubscribe` header, with `List-Unsubscribe-Post` for the one-click unsubscription of RFC 8058 when the link is in HTTPS (mail providers also expect the mail server of the shop to cover both headers with its DKIM signature). The server adds the link when it sends: the model can neither write it nor remove it.
+- The link (`/agent/unsubscribe/{id}/{signature}/{locale}`) needs no sign-in, holds no e-mail address and is signed with `kernel.secret`. Opening it only shows a confirmation button, the button unsubscribes. It does not expire, but rotating `kernel.secret` breaks the links already sent. It is built on the address of the shop (`url_site`, or the domain of the language of the recipient), never on the host of the request: without either, or without a `kernel.secret`, the approval of a commercial e-mail fails and nothing is sent.
+
+An e-mail asked for in a chat of the back office, or by an MCP client, carries no unsubscribe link either.
 
 ### Execution history
 
@@ -295,7 +315,9 @@ If a tool call is refused (missing capability, missing right) or fails mid-run, 
 
 ## Channels
 
-A configurable agent can push a message out through `send_to_channel`, the single channel tool exposed to the model (capability `channels.send`), or, for customer-facing replies (e.g. review responses), `send_email_to_customer`. The channel — mail, Mattermost, Slack, or a third-party connector — is picked by the agent's `agent_channel` configuration, never by the model.
+A configurable agent can push a message out through `send_to_channel`, the single channel tool exposed to the model (capability `channels.send`), or write an e-mail to a customer through `commerceagents_send_email_to_customer` (capability `customer.profile.read`). Every e-mail a run writes to a customer, a service e-mail included, needs the newsletter consent of that customer (see [consent and unsubscription](#e-mails-to-customers-consent-and-unsubscription)). Replies to product reviews use neither: `commerceagents_draft_review_reply` keeps them for internal review. The channel of `send_to_channel` — mail, Mattermost, Slack, or a third-party connector — is picked by the agent's `agent_channel` configuration, never by the model.
+
+The `mail` connector adds the unsubscribe link of the `unsubscribe_url` metadata of a message (see [consent and unsubscription](#e-mails-to-customers-consent-and-unsubscription)): a connector registered in its place has to do it too.
 
 `send_to_channel` is a write tool: it only proposes the message, and nothing leaves until an administrator approves it in the approval console. One approval is one message to every channel enabled on the agent; if the channels changed between the proposal and the approval, the approval fails instead of sending elsewhere. The tool exists only inside a scheduled or triggered run (it is not offered in the chat and not exposed to MCP clients). The former `agent_channel.mode` (`draft`/`direct`) is no longer read: a message always waits for approval, and the "Resend this report" action of the run history, a decision of the administrator who clicks, sends at once.
 
@@ -359,7 +381,7 @@ Key points:
 
 `Config/update/*.sql` are applied by `CommerceAgents::update()` when `bin/console module:refresh` (or module activation) detects a version bump. **`module.version` in the database is not sufficient proof that the schema is actually up to date** — do not use it as evidence in an incident, a deploy check, or a CI gate without also checking `information_schema`. Two independent ways it can go stale, both observed in production:
 
-1. **Implicit commit inside `ModuleManagement::updateModule()`.** That core Thelia method calls `$module->setVersion($newVersion)->save($con)` *before* `$instance->update($currentVersion, $newVersion, $con)`, all inside one Propel transaction. MySQL/MariaDB implicitly commit the current transaction as soon as a DDL statement (`CREATE TABLE`, `ALTER TABLE`) runs — so the first DDL statement in `update()` permanently commits the version bump too, regardless of whether a later statement in the same run then fails. `$con->rollBack()` in the `catch` block cannot undo it. Mitigation here: every `Config/update/*.sql` file is written to be idempotent/replayable (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `ADD INDEX IF NOT EXISTS`, and a guarded `information_schema` check for foreign keys, which have no `IF NOT EXISTS` form in MariaDB). `update()` replays *all* of them on every call instead of trusting `$currentVersion` to skip files, so the schema converges to what the current code describes even if the recorded version is wrong or several versions behind.
+1. **Implicit commit inside `ModuleManagement::updateModule()`.** That core Thelia method calls `$module->setVersion($newVersion)->save($con)` *before* `$instance->update($currentVersion, $newVersion, $con)`, all inside one Propel transaction. MySQL/MariaDB implicitly commit the current transaction as soon as a DDL statement (`CREATE TABLE`, `ALTER TABLE`) runs — so the first DDL statement in `update()` permanently commits the version bump too, regardless of whether a later statement in the same run then fails. `$con->rollBack()` in the `catch` block cannot undo it. Mitigation here: every `Config/update/*.sql` file is written to be idempotent/replayable (`CREATE TABLE IF NOT EXISTS`, and a prepared statement run only when `information_schema` says the column, index or foreign key is missing: MySQL has no `ADD COLUMN IF NOT EXISTS`). `update()` replays *all* of them on every call instead of trusting `$currentVersion` to skip files, so the schema converges to what the current code describes even if the recorded version is wrong or several versions behind.
 2. **Stale vendor copy.** `ModuleManagement::updateModules()` scans both `local/modules/` and `vendor/thelia/modules/` for `module.xml`. If the module exists in both places and the `vendor/` copy is older (an older declared `<version>`, missing `Config/update/*.sql` files), a `module:refresh` run can process it after the current one and write the older version number back into `module.version`, even though the schema is already current. Keep a single copy of the module on disk: when it must be reachable from both directories, make one a symlink to the other.
 
 If you ever need to *prove* the schema matches the code (not just trust the version column), compare `information_schema.columns` / `information_schema.tables` for the tables in the table above against what a fresh replay of every `Config/update/*.sql` file produces.
@@ -369,7 +391,7 @@ If you ever need to *prove* the schema matches the code (not just trust the vers
 - Tool calls are validated server-side: schema, then context gate. The model never sees data outside the caller's scope.
 - Merchant writes always go through human approval; the console needs the update permission on the module.
 - Provider keys are stored by the AI layer of Thelia and stay server-side; the front widget only talks to `/agent/chat`.
-- Message length is capped by the usage, the rate limit and the monthly budget are the AI layer's. The public assistant has no budget by default and stays off until the merchant sets one; the pace limit of a visitor is enforced in process by the AI layer (10 requests a minute, 100 a day by default), with no web server rule needed.
+- Message length is capped by the usage, the rate limit and the monthly budget are the AI layer's. The public assistant has no budget by default and stays off until the merchant sets one; the pace limit of a visitor is enforced in process by the AI layer (10 requests a minute, 100 a day by default), by session and, from Thelia 3.3.1, by IP address as well (see [M1](#m1--rate-limit-agentchat-by-ip) for 3.3.0).
 - The public routes bound what they read: `context` of a proactive check (20 keys, 3 levels, 2 KB), coupon `code` (64 characters), e-mail (254), message (2000).
 - A failure of the AI layer reaches a visitor as a generic sentence and a reason code, never the message of the exception, the guardrail verdict or the provider error; an administrator gets the sentence of the core (`AiFailureExplainer`). A tool that crashes tells the model only that it failed; the detail goes to the log.
 - Outgoing webhooks (Slack, Mattermost) go through the HTTP client of the core: the address is checked when it is saved and again on every connection, so a name that later resolves to a private address is refused.
@@ -379,7 +401,8 @@ If you ever need to *prove* the schema matches the code (not just trust the vers
 ```bash
 vendor/bin/phpunit                                   # module test suite
 node --test local/modules/CommerceAgents/Tests/js    # JavaScript tests
-vendor/bin/phpstan analyse -c local/modules/CommerceAgents/phpstan.neon.dist --memory-limit=-1   # level 6, 0 error expected
+APP_ENV=test vendor/bin/phpstan analyse -c local/modules/CommerceAgents/phpstan.neon.dist --memory-limit=-1   # level 6, 0 error expected
+vendor/bin/php-cs-fixer check --config=local/modules/CommerceAgents/.php-cs-fixer.dist.php      # coding style, 0 file expected
 php Thelia cache:clear                               # after adding a hook, tool or command
 ```
 

@@ -10,7 +10,8 @@
         <label class="form-label mb-0" for="agent-role-prompt">
             {{ protected ? 'Extra instructions (optional)'|trans({}, 'commerceagents') : 'Its mission, in plain language'|trans({}, 'commerceagents') }}
         </label>
-        {% if mode == 'edit' %}
+        {# Only when there is a text to go back to: an agent made from no preset, or from one since removed, has none. #}
+        {% if mode == 'edit' and resetRolePromptTo|trim is not empty %}
             <button type="button" class="btn btn-link btn-sm p-0" id="agent-role-prompt-reset"
                     data-reset-target="agent-role-prompt" data-reset-value="{{ resetRolePromptTo }}"
                     data-confirm="{{ 'Reset this text to the original preset content? Your unsaved edits will be lost.'|trans({}, 'commerceagents') }}"

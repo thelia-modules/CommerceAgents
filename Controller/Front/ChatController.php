@@ -35,6 +35,7 @@ use Thelia\Core\Event\Coupon\CouponConsumeEvent;
 use Thelia\Core\Event\TheliaEvents;
 use Thelia\Core\HttpFoundation\Request;
 use Thelia\Core\HttpFoundation\Session\Session;
+use Thelia\Core\Translation\Translator;
 use Thelia\Domain\Ai\AiUsageRegistryInterface;
 use Thelia\Domain\Cart\CartFacade;
 use Thelia\Domain\Promotion\Coupon\Exception\CouponExpiredException;
@@ -83,7 +84,16 @@ final class ChatController extends BaseFrontController
         private readonly CustomerGatewayInterface $customerGateway,
         private readonly NewsletterOptinService $newsletterOptinService,
         private readonly ChatNotice $chatNotice,
+        private readonly Translator $chatTranslator,
     ) {
+    }
+
+    private function translate(string $message, Request $request): string
+    {
+        /** @var Session $session */
+        $session = $request->getSession();
+
+        return $this->chatTranslator->trans($message, [], 'commerceagents', $this->localeResolver->forVisitor($session->getLang()->getLocale()));
     }
 
     #[Route('/agent/chat', name: 'commerceagents_chat', methods: ['POST'])]
@@ -281,11 +291,11 @@ final class ChatController extends BaseFrontController
                 'reason' => $exception->getMessage(),
             ]);
 
-            return new JsonResponse(['applied' => false, 'error' => 'Ce code n\'est plus valide'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['applied' => false, 'error' => $this->translate('This code is no longer valid.', $request)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         if (!$event->getIsValid()) {
-            return new JsonResponse(['applied' => false, 'error' => 'Ce code ne s\'applique pas à votre panier'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['applied' => false, 'error' => $this->translate('This code does not apply to your cart.', $request)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $this->logger->info('[commerce-agents] proactive coupon applied', ['code' => $code]);
@@ -315,7 +325,7 @@ final class ChatController extends BaseFrontController
         $consent = ($payload['consent'] ?? null) === true;
 
         if ($email === '' || mb_strlen($email) > self::MAX_EMAIL_LENGTH) {
-            return new JsonResponse(['error' => 'email is required'], Response::HTTP_BAD_REQUEST);
+            return new JsonResponse(['error' => $this->translate('A valid email is required', $request)], Response::HTTP_BAD_REQUEST);
         }
 
         /** @var Session $session */
@@ -338,7 +348,7 @@ final class ChatController extends BaseFrontController
                 'reason' => $result['error'] ?? 'unknown',
             ]);
 
-            return new JsonResponse(['subscribed' => false, 'error' => $result['error'] ?? 'Subscription failed'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['subscribed' => false, 'error' => $this->translate($result['error'] ?? 'Something went wrong', $request)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $this->logger->info('[commerce-agents] proactive newsletter opt-in subscribed');

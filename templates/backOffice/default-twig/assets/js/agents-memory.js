@@ -1,7 +1,6 @@
 /**
  * Agent edit form — "Reset to preset" button, live character counters and
- * the Memory tab's inline edit/cancel/delete-confirm interactions (plan
- * and §2). Every write still goes through a normal form POST:
+ * the Memory tab's inline edit/cancel/delete-confirm interactions. Every write still goes through a normal form POST:
  * this file only makes the surrounding UI pleasant, it is not required for
  * any of the actions to work.
  */
@@ -34,13 +33,15 @@
     if (resetButton) {
         resetButton.addEventListener('click', function () {
             var target = document.getElementById(resetButton.dataset.resetTarget);
-            if (!target) {
+            var presetText = resetButton.dataset.resetValue || '';
+            // Never empties the mission: without a text to restore, the button does nothing.
+            if (!target || presetText.trim() === '') {
                 return;
             }
             if (!window.confirm(resetButton.dataset.confirm || 'Reset this text?')) {
                 return;
             }
-            target.value = resetButton.dataset.resetValue || '';
+            target.value = presetText;
             target.dispatchEvent(new Event('input'));
             target.focus();
         });

@@ -88,8 +88,17 @@ final readonly class MailChannelConnector implements ChannelConnectorInterface
         // Every e-mail of an agent says an AI wrote it: added here, after the content, so that nothing the agent
         // writes can remove it and no setting turns it off.
         $locale = \is_string($message->metadata['locale'] ?? null) ? $message->metadata['locale'] : null;
-        $email->text($this->footer->appendToText($message->body, $locale));
-        $email->html($this->footer->html($message->body, $locale));
+        $unsubscribeUrl = \is_string($message->metadata[ChannelMessage::UNSUBSCRIBE_URL] ?? null) ? $message->metadata[ChannelMessage::UNSUBSCRIBE_URL] : null;
+        $email->text($this->footer->appendToText($message->body, $locale, $unsubscribeUrl));
+        $email->html($this->footer->html($message->body, $locale, $unsubscribeUrl));
+
+        if (null !== $unsubscribeUrl) {
+            $email->getHeaders()->addTextHeader('List-Unsubscribe', '<'.$unsubscribeUrl.'>');
+            // RFC 8058 allows the one-click unsubscription over HTTPS only.
+            if (str_starts_with($unsubscribeUrl, 'https://')) {
+                $email->getHeaders()->addTextHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click');
+            }
+        }
 
         if (($from = $this->storeFromAddress()) !== null) {
             $email->from($from);

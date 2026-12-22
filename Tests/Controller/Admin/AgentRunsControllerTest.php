@@ -15,6 +15,7 @@ use CommerceAgents\Tests\Support\ModuleViewer;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Core\Security\Resource\AdminResources;
+use Thelia\Core\Translation\Translator;
 use Thelia\Model\AiToolApproval;
 use Thelia\Test\FixtureFactory;
 use Thelia\Test\WebIntegrationTestCase;
@@ -127,6 +128,34 @@ final class AgentRunsControllerTest extends WebIntegrationTestCase
         self::assertStringNotContainsString('text-bg-warning', $rowClean);
         self::assertStringContainsString('text-bg-warning', $rowWithWarning);
         self::assertStringNotContainsString('text-bg-danger', $rowWithWarning);
+    }
+
+    public function testARunSkippedForWantOfConsentIsNotShownAsInProgressNorAsFailed(): void
+    {
+        $agent = $this->createAgentDefinition('Skipped consent agent');
+        $skipped = $this->createRun($agent, AgentRunQueue::STATUS_SKIPPED_CONSENT, new \DateTimeImmutable('-5 minutes'));
+        $label = $this->getService(Translator::class)->trans('Skipped: no consent', [], 'commerceagents');
+
+        $this->assertPageRenders(\sprintf('/admin/module/CommerceAgents/agents/runs?status=%s', AgentRunQueue::STATUS_SKIPPED_CONSENT));
+
+        $html = (string) $this->client->getResponse()->getContent();
+        $row = self::extractRow($html, $skipped->getId());
+        self::assertStringContainsString('text-bg-secondary', $row);
+        self::assertStringContainsString(htmlspecialchars($label), $row);
+        self::assertStringContainsString('value="'.AgentRunQueue::STATUS_SKIPPED_CONSENT.'" selected', $html);
+    }
+
+    public function testARunStoppedByTheDailyCapReadsAsSuchInTheHistory(): void
+    {
+        $agent = $this->createAgentDefinition('Capped agent');
+        $this->createRun($agent, AgentRunQueue::STATUS_SKIPPED_CAP, new \DateTimeImmutable('-5 minutes'));
+
+        $this->assertPageRenders(\sprintf('/admin/module/CommerceAgents/agents/runs?status=%s', AgentRunQueue::STATUS_SKIPPED_CAP));
+
+        $label = $this->getService(Translator::class)->trans('Skipped: daily limit reached', [], 'commerceagents');
+        $html = html_entity_decode((string) $this->client->getResponse()->getContent(), \ENT_QUOTES | \ENT_HTML5);
+        self::assertStringContainsString($label, $html);
+        self::assertStringContainsString('value="'.AgentRunQueue::STATUS_SKIPPED_CAP.'" selected', $html);
     }
 
     public function testDetailPageHidesAProposalFromAnAdministratorWithoutTheRightOfItsTool(): void

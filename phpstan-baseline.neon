@@ -1,7 +1,8 @@
-# Read by the shared module CI (PHPStan level 0 on published Thelia), which installs the module
-# without its optional dependencies. The Comment module is optional: the review features check that
-# it is active before touching its classes.
+# Read by the shared module CI (PHPStan level 0 on published Thelia) and by phpstan.neon.dist (level 6),
+# which analyse the module without its optional dependencies. The Comment module is optional: the review
+# features check that it is active before touching its classes.
 parameters:
     ignoreErrors:
         -
             message: '#\bComment\\[A-Z]#'
+            reportUnmatched: false

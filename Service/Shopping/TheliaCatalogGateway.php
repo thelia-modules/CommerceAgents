@@ -277,7 +277,7 @@ final readonly class TheliaCatalogGateway implements CatalogGatewayInterface
             'description' => $this->excerpt(self::i18nValue($member, 'description', $locale)),
             'categories' => array_values(array_unique($categories)),
             'price' => $pricing['price'] ?? null,
-            'promoPrice' => $isPromo ? ($pricing['promoPrice'] ?? null) : null,
+            'promoPrice' => $isPromo ? $pricing['promoPrice'] : null,
             'currency' => $this->session()?->getCurrency()->getCode(),
             'url' => $member['publicUrl'] ?? null,
             'imageUrl' => $this->thumbnailProvider->urlFor($productId),

@@ -46,7 +46,7 @@ use Twig\Environment;
 
 /**
  * "Agents IA" screen: card list + empty state, and the
- * create/edit form (wizard on create, plain sections on edit, §4.3).
+ * create/edit form (wizard on create, plain sections on edit).
  */
 final readonly class AgentsController
 {
@@ -170,6 +170,8 @@ final readonly class AgentsController
         return match ($status) {
             AgentRunQueue::STATUS_DONE => 'Success',
             AgentRunQueue::STATUS_FAILED, AgentRunQueue::STATUS_SKIPPED_BUDGET => 'Failed',
+            AgentRunQueue::STATUS_SKIPPED_CONSENT => 'Skipped: no consent',
+            AgentRunQueue::STATUS_SKIPPED_CAP => 'Skipped: daily limit reached',
             AgentRunQueue::STATUS_RUNNING => 'Running',
             default => 'Queued',
         };
@@ -380,7 +382,7 @@ final readonly class AgentsController
             'capabilities' => array_values(array_intersect((array) $request->request->all('capabilities'), array_column($this->capabilityCatalog->all(), 'code'))),
             'triggers' => $this->parseTriggers($request),
             'channels' => $this->parseChannels($request),
-        ]);
+        ], keepStoredConditions: true);
 
         return new RedirectResponse($this->urlGenerator->generate('commerceagents_agents_edit', ['id' => $definition->getId()]));
     }

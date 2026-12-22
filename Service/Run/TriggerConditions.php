@@ -11,6 +11,12 @@ namespace CommerceAgents\Service\Run;
  */
 final class TriggerConditions
 {
+    /** The customer of the run must be on the newsletter list when the run starts. */
+    public const REQUIRES_NEWSLETTER = 'requires_newsletter';
+
+    /** Minutes a run queued by an event waits before it starts. */
+    public const DELAY_MINUTES = 'delay_minutes';
+
     /**
      * @param array<string, mixed> $context known keys: 'amount' (float), 'status_id' (int)
      */

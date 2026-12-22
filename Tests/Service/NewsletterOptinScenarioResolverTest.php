@@ -26,6 +26,16 @@ final class FakeNewsletterGateway implements NewsletterGatewayInterface
     {
         return $this->subscribed;
     }
+
+    public function subscriptionIdOf(string $email): ?int
+    {
+        return $this->subscribed ? 1 : null;
+    }
+
+    public function subscribedAmong(array $emails): array
+    {
+        return $this->subscribed ? array_map(mb_strtolower(...), $emails) : [];
+    }
 }
 
 final class FakeScenarioToggleGateway implements ScenarioToggleGatewayInterface

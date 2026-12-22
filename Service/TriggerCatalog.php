@@ -11,7 +11,7 @@ use Thelia\Core\Translation\Translator;
  * The fixed list of event triggers a merchant can pick in the agent wizard
  * (vocabulary agreed with the product owner): always
  * business labels, never a raw Thelia event name on screen. Manual execution
- * is not part of this list — it is the "Run now" card action (§4.1), always
+ * is not part of this list — it is the "Run now" card action, always
  * available and never a checkbox.
  */
 final readonly class TriggerCatalog

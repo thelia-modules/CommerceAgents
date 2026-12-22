@@ -21,7 +21,7 @@
 <div class="container-fluid" data-testid="commerceagents-agents-list">
 
     {% if agents|length == 0 %}
-        {# ---------------------------------------------------------------- Empty state, first launch (spec §4.2) #}
+        {# ---------------------------------------------------------------- Empty state, first launch #}
         <div class="text-center mx-auto" style="max-width: 760px" data-testid="commerceagents-agents-empty">
             <div class="mt-4 mb-3"><i class="bi bi-robot display-4 text-primary" aria-hidden="true"></i></div>
             <h1 class="h3">{{ 'Create your first AI agent'|trans({}, 'commerceagents') }}</h1>

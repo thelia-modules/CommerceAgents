@@ -19,6 +19,7 @@ use CommerceAgents\Service\ConversationService;
 use CommerceAgents\Service\Locale\AssistantLocaleResolver;
 use CommerceAgents\Service\Run\AgentRunner;
 use CommerceAgents\Service\Run\AgentRunQueue;
+use CommerceAgents\Service\Shopping\TheliaNewsletterGateway;
 use CommerceAgents\Service\SystemPromptFactory;
 use CommerceAgents\Tests\Support\FakeActorResolver;
 use CommerceAgents\Tests\Support\FakeAiGateway;
@@ -71,6 +72,7 @@ final class ActingAdminTest extends IntegrationTestCase
             $this->getService(AgentMemoryManager::class),
             new NullLogger(),
             $this->getService(AssistantLocaleResolver::class),
+            new TheliaNewsletterGateway(),
         );
     }
 

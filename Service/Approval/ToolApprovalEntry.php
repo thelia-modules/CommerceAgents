@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CommerceAgents\Service\Approval;
 
+use Thelia\Domain\Ai\Tool\AiToolChannel;
+
 /**
  * One proposal of an agent as the module shows it: a row of `ai_tool_approval` of the core, read, never the model.
  * Everything in it was written by a tool from a request of the model: show it escaped.
@@ -26,6 +28,8 @@ final readonly class ToolApprovalEntry
         public ?string $error,
         public ?int $runId,
         public ?int $agentDefinitionId,
+        public ?AiToolChannel $channel,
+        public ?string $correlationId,
     ) {
     }
 }

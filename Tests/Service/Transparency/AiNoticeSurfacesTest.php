@@ -12,6 +12,7 @@ use CommerceAgents\Agent\Tool\ToolContext;
 use CommerceAgents\Model\AgentDefinition;
 use CommerceAgents\Service\ProactiveScenarioRegistry;
 use CommerceAgents\Service\Transparency\ChatNotice;
+use CommerceAgents\Tests\Support\AiConnectionRows;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Domain\Ai\AiUsageRegistryInterface;
@@ -46,6 +47,7 @@ final class AiNoticeSurfacesTest extends WebIntegrationTestCase
         $this->injector = new AdminSessionInjector();
         $this->getService(EventDispatcherInterface::class)->addSubscriber($this->injector);
 
+        AiConnectionRows::serveEveryRange();
         $this->merchantTurnsTheNoticeOffInTheCore();
     }
 

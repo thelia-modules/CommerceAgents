@@ -9,10 +9,12 @@ use CommerceAgents\Agent\AgentRuntime;
 use CommerceAgents\Agent\Ai\AiFailure;
 use CommerceAgents\Agent\Tool\ToolContext;
 use CommerceAgents\Model\AgentConversation;
+use CommerceAgents\Service\Approval\ToolApprovals;
 use CommerceAgents\Service\Suggestion\QuickReplySuggestionResolver;
 use CommerceAgents\Service\Suggestion\Suggestion;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Thelia\Core\Translation\Translator;
 use Thelia\Domain\Ai\AiActor;
 
 final readonly class ChatStreamer
@@ -23,6 +25,7 @@ final readonly class ChatStreamer
         private AgentRuntime $runtime,
         private QuickReplySuggestionResolver $suggestionResolver,
         private LoggerInterface $logger,
+        private Translator $translator,
     ) {
     }
 
@@ -63,7 +66,7 @@ final readonly class ChatStreamer
             $toolCalls = [];
 
             try {
-                foreach ($this->runtime->runTurn($history, $system, $toolContext, $usageId, 'commerceagents.conversation.'.$conversation->getId(), $actor) as $event) {
+                foreach ($this->runtime->runTurn($history, $system, $toolContext, $usageId, ToolApprovals::conversationCorrelation($conversation->getId()), $actor) as $event) {
                     if ($event->type === AgentEvent::TEXT_DELTA) {
                         $assistantText .= $event->payload['text'];
                     } elseif ($event->type === AgentEvent::USAGE) {
@@ -99,6 +102,8 @@ final readonly class ChatStreamer
                             ),
                             'defaultState' => $resolved['isDefaultIntent'],
                         ]);
+                    } elseif ($event->type === AgentEvent::ERROR) {
+                        $this->emit($event->type, ['message' => $this->translate($event->payload['message'], $toolContext)] + $event->payload);
                     } else {
                         $this->emit($event->type, $event->payload);
                     }
@@ -110,7 +115,7 @@ final readonly class ChatStreamer
                     'message' => $exception->getMessage(),
                     'trace' => $exception->getTraceAsString(),
                 ]);
-                $this->emit(AgentEvent::ERROR, ['message' => AiFailure::MESSAGE_UNEXPECTED, 'reason' => AiFailure::REASON_ERROR]);
+                $this->emit(AgentEvent::ERROR, ['message' => $this->translate(AiFailure::MESSAGE_UNEXPECTED, $toolContext), 'reason' => AiFailure::REASON_ERROR]);
             }
 
             if ($assistantText !== '') {
@@ -123,6 +128,15 @@ final readonly class ChatStreamer
         $response->headers->set('X-Accel-Buffering', 'no');
 
         return $response;
+    }
+
+    /**
+     * The generic sentences of AiFailure; one the core already explained in the language of the reader has no entry
+     * in the catalogue of the module and comes back as it is.
+     */
+    private function translate(string $message, ToolContext $toolContext): string
+    {
+        return $this->translator->trans($message, [], 'commerceagents', $toolContext->locale);
     }
 
     /**

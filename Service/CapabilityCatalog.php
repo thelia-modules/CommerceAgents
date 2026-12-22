@@ -11,7 +11,7 @@ use Thelia\Core\Translation\Translator;
 /**
  * Business-facing labels of the agent capabilities (never a
  * raw tool/capability name on screen) and which ones mutate shop data, hence
- * require the "proposed changes" mention (wizard step 4, spec §4.3).
+ * require the "proposed changes" mention (wizard step 4).
  */
 final readonly class CapabilityCatalog
 {

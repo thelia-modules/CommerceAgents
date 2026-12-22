@@ -9,3 +9,54 @@ permissions:
 jobs:
   ci:
     uses: thelia-modules/ReusableWorkflow/.github/workflows/module_ci.yml@main
+
+  quality:
+    name: Coding style and PHPStan level 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
+      COMPOSER_NO_INTERACTION: '1'
+    steps:
+      - name: Check out the module
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: module
+
+      - name: Check out the CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: thelia-modules/ReusableWorkflow
+          ref: main
+          path: module-ci
+
+      - name: Check out thelia/thelia main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: thelia/thelia
+          ref: main
+          path: shop
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mbstring, xml, ctype, iconv, intl, pdo_sqlite, mysql, gd, zip
+          tools: composer
+
+      - name: Put the module into Thelia and install the dependencies
+        id: install
+        run: module-ci/scripts/module-ci/main-shop.sh module shop
+
+      - name: Coding style
+        working-directory: shop
+        run: php vendor/bin/php-cs-fixer check --config=local/modules/CommerceAgents/.php-cs-fixer.dist.php --diff
+
+      - name: PHPStan level 6
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: shop
+        env:
+          # The Propel models are generated under var/propel/<APP_ENV>/ and read from var/propel/test/.
+          APP_ENV: test
+        run: php vendor/bin/phpstan analyse -c local/modules/CommerceAgents/phpstan.neon.dist --no-progress --memory-limit=2G --error-format=github

@@ -11,12 +11,17 @@ use CommerceAgents\Agent\History\LlmMessage;
 use CommerceAgents\Agent\Tool\ToolContext;
 use CommerceAgents\Model\AgentDefinition;
 use CommerceAgents\Model\AgentRun;
+use CommerceAgents\Model\AgentRunQuery;
 use CommerceAgents\Service\AgentMemoryManager;
+use CommerceAgents\Service\Approval\ToolApprovals;
 use CommerceAgents\Service\ConversationService;
 use CommerceAgents\Service\Locale\AssistantLocaleResolver;
 use CommerceAgents\Service\SystemPromptFactory;
+use CommerceAgents\Tool\Shopping\Gateway\NewsletterGatewayInterface;
+use Propel\Runtime\ActiveQuery\Criteria;
 use Psr\Log\LoggerInterface;
 use Thelia\Domain\Ai\AiActor;
+use Thelia\Model\CustomerQuery;
 
 /**
  * Executes one queued agent_run: budget gates, a dedicated conversation, the
@@ -26,10 +31,20 @@ use Thelia\Domain\Ai\AiActor;
  */
 final readonly class AgentRunner
 {
-    /** Consecutive failures after which the agent is auto-paused (plan §3.3). */
+    /** Consecutive failures after which the agent is auto-paused. */
     public const CIRCUIT_BREAKER_THRESHOLD = 3;
 
     private const SUMMARY_MAX_LENGTH = 2000;
+
+    /**
+     * A running run that has not moved for this long lost its process. A live one moves at each step of the model, and
+     * a step lasts minutes: the core gives up on a call to a provider after 5 minutes, and tries it twice at most.
+     */
+    private const INTERRUPTED_AFTER_HOURS = 6;
+
+    private const INTERRUPTED_ERROR = 'The run was interrupted before its end (process stopped or restarted) and has been closed.';
+
+    private const UNEXPECTED_ERROR = 'The run stopped on an unexpected error, see the logs.';
 
     public function __construct(
         private AgentRuntime $runtime,
@@ -38,6 +53,7 @@ final readonly class AgentRunner
         private AgentMemoryManager $memoryManager,
         private LoggerInterface $logger,
         private AssistantLocaleResolver $localeResolver,
+        private NewsletterGatewayInterface $newsletterGateway,
     ) {
     }
 
@@ -62,15 +78,75 @@ final readonly class AgentRunner
             return $run;
         }
 
+        /** @var AgentDefinition|null $definition the generated getter does not say it can be null */
         $definition = $run->getAgentDefinition();
-
-        if (!$definition->getEnabled()) {
-            return $this->finish($run, AgentRunQueue::STATUS_FAILED, error: 'Agent definition is disabled');
+        if (null === $definition) {
+            // The agent was deleted during the pass, its runs with it.
+            return $run;
         }
 
         // The budgets are the gateway's: it refuses the call before any model is reached.
         $context = $this->decodeContext($run);
+        $skippedAs = $this->skippedAs($definition, $context, $now);
         $locale = $this->localeResolver->forAgentRun();
+
+        // Taken right before the first write: whatever failed above left the run in the queue.
+        if (!$this->claim($run)) {
+            return $this->reread($run);
+        }
+
+        try {
+            return $this->executeClaimed($run, $definition, $context, $skippedAs, $locale, $now);
+        } catch (\Throwable $exception) {
+            // Left running, the run would pass for alive for hours and count as done.
+            $this->logCrash($exception, $run, $definition);
+            $this->reread($run);
+            $finished = $this->finish($run, AgentRunQueue::STATUS_FAILED, error: self::UNEXPECTED_ERROR);
+            $this->registerFailure($definition);
+
+            return $finished;
+        }
+    }
+
+    /**
+     * Fails the runs whose process stopped before closing them (deployment, memory), which nothing would otherwise
+     * take up again. One conditional update: a run that finishes meanwhile is left as it is.
+     *
+     * @return int the number of runs closed
+     */
+    public function closeInterruptedRuns(\DateTimeImmutable $now = new \DateTimeImmutable()): int
+    {
+        $closed = AgentRunQuery::create()
+            ->filterByStatus(AgentRunQueue::STATUS_RUNNING)
+            ->filterByUpdatedAt(\DateTime::createFromImmutable($now->modify(\sprintf('-%d hours', self::INTERRUPTED_AFTER_HOURS))), Criteria::LESS_THAN)
+            ->update([
+                'Status' => AgentRunQueue::STATUS_FAILED,
+                'Error' => self::INTERRUPTED_ERROR,
+                'FinishedAt' => \DateTime::createFromImmutable($now),
+                'UpdatedAt' => \DateTime::createFromImmutable($now),
+            ]);
+
+        if ($closed > 0) {
+            $this->logger->warning('[commerce-agents] interrupted runs closed', ['runs' => $closed]);
+        }
+
+        return $closed;
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function executeClaimed(AgentRun $run, AgentDefinition $definition, array $context, ?string $skippedAs, string $locale, \DateTimeImmutable $now): AgentRun
+    {
+        if (!$definition->getEnabled()) {
+            return $this->finish($run, AgentRunQueue::STATUS_FAILED, error: 'Agent definition is disabled');
+        }
+
+        if (null !== $skippedAs) {
+            $run->setStartedAt(\DateTime::createFromImmutable($now));
+
+            return $this->finish($run, $skippedAs);
+        }
 
         $conversation = $this->conversationService->getOrCreate(
             'agent',
@@ -122,10 +198,14 @@ final readonly class AgentRunner
                 $systemPrompt,
                 $toolContext,
                 AgentRuntime::RUN_USAGE,
-                'commerceagents.run.'.$run->getId(),
+                ToolApprovals::runCorrelation($run->getId()),
                 $this->actorOf($context, $definition),
                 max(1, $definition->getMaxIterations()),
             ) as $event) {
+                if (AgentEvent::TEXT_DELTA !== $event->type) {
+                    $this->keepAlive($run);
+                }
+
                 switch ($event->type) {
                     case AgentEvent::TEXT_DELTA:
                         $assistantText .= $event->payload['text'];
@@ -175,13 +255,8 @@ final readonly class AgentRunner
                 $summary = $assistantText;
             }
         } catch (\Throwable $exception) {
-            $error = 'The run stopped on an unexpected error, see the logs.';
-            $this->logger->error('[commerce-agents] run crashed: '.$exception->getMessage(), [
-                'run_id' => $run->getId(),
-                'agent' => $definition->getCode(),
-                'exception' => $exception::class,
-                'trace' => $exception->getTraceAsString(),
-            ]);
+            $error = self::UNEXPECTED_ERROR;
+            $this->logCrash($exception, $run, $definition);
         }
 
         if ($error !== null && $refused) {
@@ -213,6 +288,96 @@ final readonly class AgentRunner
     }
 
     /**
+     * The status of a run that must not reach the model, null for one that may.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function skippedAs(AgentDefinition $definition, array $context, \DateTimeImmutable $now): ?string
+    {
+        // Read now, not when the run was queued: the customer subscribes after the account is created. Without the
+        // consent no model is called, the e-mail tool would refuse what it writes.
+        if (true === ($context[TriggerConditions::REQUIRES_NEWSLETTER] ?? false) && !$this->isSubscribed((int) ($context['customer_id'] ?? 0))) {
+            return AgentRunQueue::STATUS_SKIPPED_CONSENT;
+        }
+
+        return $this->dailyCapReached($definition, (int) ($context[AgentRunQueue::CONTEXT_DAILY_CAP] ?? 0), $now)
+            ? AgentRunQueue::STATUS_SKIPPED_CAP
+            : null;
+    }
+
+    /**
+     * Takes the run for this executor, in one conditional update: false when another one did, even though the object
+     * read before still says queued.
+     */
+    private function claim(AgentRun $run): bool
+    {
+        // A query update leaves the date of the row alone, and a run that waited long in the queue would look
+        // interrupted as soon as it is taken.
+        return 1 === AgentRunQuery::create()
+            ->filterById($run->getId())
+            ->filterByStatus(AgentRunQueue::STATUS_QUEUED)
+            ->update(['Status' => AgentRunQueue::STATUS_RUNNING, 'UpdatedAt' => new \DateTime()]);
+    }
+
+    /**
+     * The row is gone when its agent was deleted during the pass: the object is then left as it is, so that the pass
+     * goes on with the next run.
+     */
+    private function reread(AgentRun $run): AgentRun
+    {
+        if (AgentRunQuery::create()->filterById($run->getId())->exists()) {
+            $run->reload();
+        }
+
+        return $run;
+    }
+
+    private function keepAlive(AgentRun $run): void
+    {
+        AgentRunQuery::create()
+            ->filterById($run->getId())
+            ->filterByStatus(AgentRunQueue::STATUS_RUNNING)
+            ->update(['UpdatedAt' => new \DateTime()]);
+    }
+
+    private function logCrash(\Throwable $exception, AgentRun $run, AgentDefinition $definition): void
+    {
+        $this->logger->error('[commerce-agents] run crashed: '.$exception->getMessage(), [
+            'run_id' => $run->getId(),
+            'agent' => $definition->getCode(),
+            'exception' => $exception::class,
+            'trace' => $exception->getTraceAsString(),
+        ]);
+    }
+
+    private function isSubscribed(int $customerId): bool
+    {
+        $email = CustomerQuery::create()->findPk($customerId)?->getEmail();
+
+        return null !== $email && $this->newsletterGateway->isSubscribed($email);
+    }
+
+    /**
+     * The cap of the runs that need the consent: only those that reached the model count. Counted on the agent, not
+     * on its trigger, which the merchant may remove and add again.
+     */
+    private function dailyCapReached(AgentDefinition $definition, int $maxPerDay, \DateTimeImmutable $now): bool
+    {
+        if ($maxPerDay <= 0) {
+            return false;
+        }
+
+        $executedToday = AgentRunQuery::create()
+            ->filterByAgentDefinitionId($definition->getId())
+            ->filterByStatus([AgentRunQueue::STATUS_RUNNING, AgentRunQueue::STATUS_DONE, AgentRunQueue::STATUS_FAILED], Criteria::IN)
+            ->filterByStartedAt(['min' => $now->setTime(0, 0)])
+            ->filterByContext(\sprintf('%%"%s":true%%', TriggerConditions::REQUIRES_NEWSLETTER), Criteria::LIKE)
+            ->count();
+
+        return $executedToday >= $maxPerDay;
+    }
+
+    /**
      * @return list<string>
      */
     private function capabilityCodes(AgentDefinition $definition): array
@@ -234,7 +399,7 @@ final readonly class AgentRunner
             ? trim((string) $context['instruction'])
             : 'Carry out your mission now.';
 
-        $payload = array_diff_key($context, array_flip(['instruction', 'admin_id']));
+        $payload = array_diff_key($context, array_flip(['instruction', 'admin_id', AgentRunQueue::CONTEXT_NOT_BEFORE, AgentRunQueue::CONTEXT_DAILY_CAP, TriggerConditions::REQUIRES_NEWSLETTER]));
         if ($payload !== []) {
             $instruction .= "\n\nTrigger context:\n".json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT);
         }
@@ -270,6 +435,17 @@ final readonly class AgentRunner
 
     private function finish(AgentRun $run, string $status, string $summary = '', ?string $error = null): AgentRun
     {
+        // Taken in one conditional update: a run closed as interrupted while it was still working stays closed.
+        $stillRunning = 1 === AgentRunQuery::create()
+            ->filterById($run->getId())
+            ->filterByStatus(AgentRunQueue::STATUS_RUNNING)
+            ->update(['Status' => $status]);
+        if (!$stillRunning) {
+            $this->logger->warning('[commerce-agents] run finished after it had been closed', ['run_id' => $run->getId(), 'status' => $status]);
+
+            return $this->reread($run);
+        }
+
         $run
             ->setStatus($status)
             ->setSummary($summary !== '' ? mb_substr($summary, 0, self::SUMMARY_MAX_LENGTH) : null)

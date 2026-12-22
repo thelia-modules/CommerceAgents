@@ -15,15 +15,19 @@ use CommerceAgents\Service\ConversationService;
 use CommerceAgents\Service\SessionFreezer;
 use CommerceAgents\Service\Suggestion\QuickReplySuggestionResolver;
 use CommerceAgents\Tests\Support\FakeAiGateway;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Thelia\Core\Translation\Translator;
 use Thelia\Domain\Ai\AiFinishReason;
 use Thelia\Domain\Ai\AiResponse;
 use Thelia\Domain\Ai\AiTokenUsage;
 use Thelia\Domain\Ai\Exception\AiGuardrailBlockedException;
 use Thelia\Domain\Ai\Exception\AiRateLimitExceededException;
+use Thelia\Domain\Ai\Exception\InactiveAiUsageException;
 use Thelia\Domain\Ai\Guardrail\GuardrailStage;
 use Thelia\Domain\Ai\Guardrail\GuardrailVerdict;
+use Thelia\Domain\Ai\Service\AiFailureExplainer;
 use Thelia\Test\IntegrationTestCase;
 
 /**
@@ -58,16 +62,17 @@ final class ChatStreamerTest extends IntegrationTestCase
         return new ChatStreamer(
             $this->conversations,
             new SessionFreezer(new RequestStack()),
-            new AgentRuntime($this->gateway, new \CommerceAgents\Tests\Support\FakeAiToolRegistry(), new ToolRegistry(), new \CommerceAgents\Tests\Support\FakeActorResolver()),
+            new AgentRuntime($this->gateway, new \CommerceAgents\Tests\Support\FakeAiToolRegistry(), new ToolRegistry(), new \CommerceAgents\Tests\Support\FakeActorResolver(), null, $this->getService(AiFailureExplainer::class)),
             $this->getService(QuickReplySuggestionResolver::class),
             new NullLogger(),
+            $this->getService(Translator::class),
         );
     }
 
     /**
      * @return array{0: list<array{event: string, data: array<string, mixed>}>, 1: string, 2: int}
      */
-    private function play(string $usageId, bool $admin, string $type = 'shopping'): array
+    private function play(string $usageId, bool $admin, string $type = 'shopping', string $locale = 'en_US'): array
     {
         $conversation = $this->conversations->getOrCreate($type, self::SESSION_PREFIX.uniqid('', true), null, 'en_US', $admin ? 1 : null);
         $this->conversations->appendMessage($conversation->getId(), 'user', 'Do you sell coffee?');
@@ -75,7 +80,7 @@ final class ChatStreamerTest extends IntegrationTestCase
         $response = $this->streamer()->stream(
             [LlmMessage::user('Do you sell coffee?')],
             'system',
-            new ToolContext(isAdmin: $admin, adminId: $admin ? 1 : null),
+            new ToolContext(isAdmin: $admin, adminId: $admin ? 1 : null, locale: $locale),
             $usageId,
             $conversation,
             'Do you sell coffee?',
@@ -138,6 +143,37 @@ final class ChatStreamerTest extends IntegrationTestCase
 
         $this->assertSame(['error'], array_column($events, 'event'));
         $this->assertSame('rate_limit', $events[0]['data']['reason']);
+    }
+
+    /**
+     * @return iterable<string, array{\Throwable, string}>
+     */
+    public static function refusals(): iterable
+    {
+        yield 'no budget' => [new InactiveAiUsageException('commerceagents.shopping_assistant'), "L'assistant n'est pas disponible pour le moment."];
+        yield 'too fast' => [new AiRateLimitExceededException('commerceagents.shopping_assistant', new \DateTimeImmutable('2026-10-28T10:00:00+00:00')), 'Vous envoyez des messages trop vite. Réessayez dans un instant.'];
+        yield 'crash' => [new \RuntimeException('boom'), "L'assistant a rencontré une erreur inattendue."];
+    }
+
+    #[DataProvider('refusals')]
+    public function testAVisitorReadsTheRefusalInTheLanguageOfThePage(\Throwable $refusal, string $expected): void
+    {
+        $this->gateway->answer($refusal);
+
+        [$events] = $this->play(AgentRuntime::SHOPPING_USAGE, false, locale: 'fr_FR');
+
+        $this->assertSame($expected, $events[0]['data']['message']);
+    }
+
+    public function testAnAdministratorReadsTheExplanationOfTheCoreAsItIs(): void
+    {
+        $refusal = new InactiveAiUsageException('commerceagents.merchant_assistant');
+        $this->gateway->answer($refusal);
+
+        [$events] = $this->play(AgentRuntime::MERCHANT_USAGE, true, 'merchant', 'fr_FR');
+
+        $this->assertSame($this->getService(AiFailureExplainer::class)->explain($refusal, 'fr_FR'), $events[0]['data']['message']);
+        $this->assertNotSame("L'assistant n'est pas disponible pour le moment.", $events[0]['data']['message']);
     }
 
     public function testAGuardrailRefusalNeverShowsItsReasonToTheVisitor(): void

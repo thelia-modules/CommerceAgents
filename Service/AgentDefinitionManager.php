@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CommerceAgents\Service;
 
+use CommerceAgents\Agent\Tool\Capability;
 use CommerceAgents\Model\AgentCapability;
 use CommerceAgents\Model\AgentCapabilityQuery;
 use CommerceAgents\Model\AgentChannel;
@@ -15,16 +16,19 @@ use CommerceAgents\Model\AgentRunQuery;
 use CommerceAgents\Model\AgentTrigger;
 use CommerceAgents\Model\AgentTriggerQuery;
 use CommerceAgents\Service\Run\AgentRunQueue;
+use CommerceAgents\Service\Run\AgentTriggerType;
 use CommerceAgents\Service\Run\CronSchedule;
+use CommerceAgents\Service\Run\TriggerConditions;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Psr\Log\LoggerInterface;
+use Thelia\Core\Event\TheliaEvents;
 use Thelia\Model\AdminQuery;
 
 /**
  * Back-office CRUD for configurable agents (agent_definition + its
  * capabilities/triggers/channels). Read side
  * feeds the "Agents IA" list; write side is the wizard
- * and edit screens (§4.3).
+ * and edit screens.
  */
 final readonly class AgentDefinitionManager
 {
@@ -145,8 +149,8 @@ final readonly class AgentDefinitionManager
 
     /**
      * Creates or updates an agent definition with its capabilities, triggers
-     * and channels, replacing the previous set of each (simplest model for a
-     * form-driven admin screen; agent_run history is untouched).
+     * and channels. Capabilities and channels replace the previous set; a
+     * trigger that stays keeps its row (agent_run history points at it).
      *
      * @param array{
      *     title: string, description: string, rolePrompt: string, enabled: bool,
@@ -155,8 +159,10 @@ final readonly class AgentDefinitionManager
      *     channels: list<array{connectorCode: string, enabled: bool}>,
      *     presetCode?: ?string,
      * } $data
+     * @param bool $keepStoredConditions for a screen that does not show every condition: a trigger it keeps holds on
+     *                                   to the conditions the screen did not send
      */
-    public function save(?int $id, array $data): AgentDefinition
+    public function save(?int $id, array $data, bool $keepStoredConditions = false): AgentDefinition
     {
         $definition = $id !== null ? AgentDefinitionQuery::create()->findPk($id) : null;
         if ($id !== null && $definition === null) {
@@ -184,7 +190,8 @@ final readonly class AgentDefinitionManager
         $definition->save();
 
         $this->replaceCapabilities($definition, $data['capabilities']);
-        $this->replaceTriggers($definition, $data['triggers']);
+        $triggers = $keepStoredConditions ? $this->withStoredConditions($definition, $data['triggers']) : $data['triggers'];
+        $this->replaceTriggers($definition, $triggers, $data['capabilities']);
         $this->replaceChannels($definition, $data['channels']);
 
         return $definition;
@@ -259,29 +266,113 @@ final readonly class AgentDefinitionManager
 
     /**
      * @param list<array{type: string, cronExpression?: ?string, eventName?: ?string, conditions?: ?array<string, mixed>}> $triggers
+     * @param list<string>                                                                                                 $capabilities
      */
-    private function replaceTriggers(AgentDefinition $definition, array $triggers): void
+    private function replaceTriggers(AgentDefinition $definition, array $triggers, array $capabilities): void
     {
-        AgentTriggerQuery::create()->filterByAgentDefinitionId($definition->getId())->delete();
+        [$kept, $removed] = $this->matchStoredTriggers($definition, $triggers);
+        foreach ($removed as $row) {
+            $row->delete();
+        }
+
         $now = new \DateTimeImmutable();
-        foreach ($triggers as $trigger) {
+        foreach ($triggers as $index => $trigger) {
             $cronExpression = $trigger['cronExpression'] ?? null;
-            (new AgentTrigger())
-                ->setAgentDefinitionId($definition->getId())
+            $conditions = $trigger['conditions'] ?? null;
+            if (AgentTriggerType::EVENT === $trigger['type'] && TheliaEvents::CUSTOMER_CREATEACCOUNT === ($trigger['eventName'] ?? null)) {
+                $conditions = $this->newCustomerConditions($definition, $capabilities, $conditions ?? []);
+            }
+            $row = $kept[$index] ?? (new AgentTrigger())->setAgentDefinitionId($definition->getId());
+            // An unchanged schedule keeps its next date: a run already due is not pushed to the following one.
+            if (!isset($kept[$index]) || $row->getCronExpression() !== $cronExpression || null === $row->getNextRunAt()) {
+                $row->setNextRunAt($this->nextRunAt($cronExpression, $now));
+            }
+            $row
                 ->setType($trigger['type'])
                 ->setEventName($trigger['eventName'] ?? null)
                 ->setCronExpression($cronExpression)
-                ->setConditions(isset($trigger['conditions']) ? json_encode($trigger['conditions'], \JSON_THROW_ON_ERROR) : null)
+                ->setConditions(null !== $conditions ? json_encode($conditions, \JSON_THROW_ON_ERROR) : null)
                 ->setEnabled(1)
-                ->setNextRunAt($this->nextRunAt($cronExpression, $now))
                 ->save();
         }
     }
 
     /**
-     * Seeds next_run_at at creation (and on every cron_expression change,
-     * since replaceTriggers() always recreates the row) so a fresh cron
-     * trigger is picked up by AgentRunQueue::enqueueDueCronRuns() on the next
+     * Pairs the triggers sent with the rows stored, on their type and event, the cron expression telling apart
+     * several of the same. The id of a row carries what already happened today: the daily cap and the dedup keys.
+     *
+     * @param list<array{type: string, cronExpression?: ?string, eventName?: ?string, conditions?: ?array<string, mixed>}> $triggers
+     *
+     * @return array{array<int, AgentTrigger>, array<int, AgentTrigger>} the rows kept, by position in the list sent,
+     *                                                                   and the rows to delete
+     */
+    private function matchStoredTriggers(AgentDefinition $definition, array $triggers): array
+    {
+        $stored = AgentTriggerQuery::create()->filterByAgentDefinitionId($definition->getId())->orderById()->find()->getData();
+        $kept = [];
+        foreach ([true, false] as $sameCron) {
+            foreach ($triggers as $index => $trigger) {
+                if (isset($kept[$index])) {
+                    continue;
+                }
+
+                foreach ($stored as $position => $row) {
+                    if ($row->getType() === $trigger['type']
+                        && $row->getEventName() === ($trigger['eventName'] ?? null)
+                        && (!$sameCron || $row->getCronExpression() === ($trigger['cronExpression'] ?? null))
+                    ) {
+                        $kept[$index] = $row;
+                        unset($stored[$position]);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return [$kept, $stored];
+    }
+
+    /**
+     * @param list<array{type: string, cronExpression?: ?string, eventName?: ?string, conditions?: ?array<string, mixed>}> $triggers
+     *
+     * @return list<array{type: string, cronExpression?: ?string, eventName?: ?string, conditions?: ?array<string, mixed>}>
+     */
+    private function withStoredConditions(AgentDefinition $definition, array $triggers): array
+    {
+        [$kept] = $this->matchStoredTriggers($definition, $triggers);
+
+        foreach ($triggers as $index => $trigger) {
+            $stored = isset($kept[$index]) ? json_decode((string) $kept[$index]->getConditions(), true) : null;
+            $conditions = ($trigger['conditions'] ?? []) + (\is_array($stored) ? $stored : []);
+            $triggers[$index]['conditions'] = [] === $conditions ? null : $conditions;
+        }
+
+        return $triggers;
+    }
+
+    /**
+     * The screen of an agent does not show these conditions: they are put back from its preset at each save. An agent
+     * that cannot write to customers only tells the merchant, it runs at once and for every new customer.
+     *
+     * @param list<string>         $capabilities
+     * @param array<string, mixed> $conditions
+     *
+     * @return array<string, mixed>|null
+     */
+    private function newCustomerConditions(AgentDefinition $definition, array $capabilities, array $conditions): ?array
+    {
+        if (\in_array(Capability::CUSTOMER_PROFILE_READ, $capabilities, true)) {
+            $conditions += AgentPresets::newCustomerConditions($definition->getPresetCode());
+        } else {
+            unset($conditions[TriggerConditions::REQUIRES_NEWSLETTER], $conditions[TriggerConditions::DELAY_MINUTES]);
+        }
+
+        return [] === $conditions ? null : $conditions;
+    }
+
+    /**
+     * Seeds next_run_at at creation (and on every cron_expression change)
+     * so a fresh cron trigger is picked up by AgentRunQueue::enqueueDueCronRuns() on the next
      * drain instead of staying NULL forever. Same computation
      * AgentRunQueue::advanceSchedule() uses to roll the schedule forward.
      */
@@ -366,6 +457,8 @@ final readonly class AgentDefinitionManager
             AgentRunQueue::STATUS_DONE => ['bi-check-circle', 'text-success'],
             AgentRunQueue::STATUS_FAILED => ['bi-exclamation-triangle', 'text-danger'],
             AgentRunQueue::STATUS_SKIPPED_BUDGET => ['bi-exclamation-triangle', 'text-danger'],
+            AgentRunQueue::STATUS_SKIPPED_CONSENT => ['bi-slash-circle', 'text-muted'],
+            AgentRunQueue::STATUS_SKIPPED_CAP => ['bi-slash-circle', 'text-muted'],
             AgentRunQueue::STATUS_RUNNING => ['bi-arrow-repeat', 'text-muted'],
             AgentRunQueue::STATUS_QUEUED => ['bi-hourglass-split', 'text-muted'],
         ];

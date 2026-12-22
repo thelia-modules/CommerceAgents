@@ -8,11 +8,13 @@ use CommerceAgents\EventListener\AgentTriggerSubscriber;
 use CommerceAgents\Model\AgentDefinition;
 use CommerceAgents\Model\AgentRunQuery;
 use CommerceAgents\Model\AgentTrigger;
+use CommerceAgents\Service\Approval\ToolApprovals;
 use CommerceAgents\Service\Locale\AssistantLocaleResolver;
 use CommerceAgents\Service\Run\AbandonedCartFinder;
 use CommerceAgents\Service\Run\AgentRunQueue;
 use CommerceAgents\Service\Run\AgentTriggerType;
 use CommerceAgents\Service\Run\LowStockFinder;
+use CommerceAgents\Service\Shopping\TheliaNewsletterGateway;
 use CommerceAgents\Tests\Support\FakeSiteDefaultLocaleProvider;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -40,9 +42,10 @@ class AgentTriggerSubscriberTest extends ActionIntegrationTestCase
 
         $queue = new AgentRunQueue(
             new NullLogger(),
-            new AbandonedCartFinder(),
+            new AbandonedCartFinder(new TheliaNewsletterGateway()),
             new LowStockFinder(),
             new AssistantLocaleResolver(new FakeSiteDefaultLocaleProvider('en_US')),
+            new ToolApprovals(),
         );
         $this->subscriber = new AgentTriggerSubscriber($queue);
     }
