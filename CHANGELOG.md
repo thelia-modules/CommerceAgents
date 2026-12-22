@@ -2,6 +2,12 @@
 
 Release notes of the `CommerceAgents` module. `README.md` describes how the module works; this file records what changed and when.
 
+## 0.5.3 — no demo data on a shop in production by mistake
+
+### Fixed
+
+- `commerce-agents:demo-seed` writes made-up data (reviews, orders, coupons, prices, a newsletter subscription) and ran on any shop. In the `prod` environment it now stops before writing, says what it would write and exits with a failure code. `--force` runs it anyway.
+
 ## 0.5.2 — one reminder per abandoned cart, consent for the e-mails of the agents, quality gates
 
 ### Added
